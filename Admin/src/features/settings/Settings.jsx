@@ -24,6 +24,7 @@ import LegalDocsPanel from "../legal/LegalDocsPanel";
 import AppearanceThemePicker from "./components/AppearanceThemePicker";
 import Loader from "../../components/common/Loader";
 import EmptyState from "../../components/common/EmptyState";
+import ConfirmActionModal from "../../components/common/ConfirmActionModal";
 
 /* -------------------------------------------------------------------------
  * Sidebar tree — confirmed against the real GET /settings/get response.
@@ -41,6 +42,7 @@ const SECTIONS = [
     children: [
       { id: "vendor.voucher", label: "Voucher" },
       { id: "vendor.showcase", label: "Showcase" },
+      { id: "vendor.onboarding", label: "Onboarding & KYC" },
       { id: "vendor.subscription", label: "Subscription" },
       { id: "vendor.notification", label: "Notification" },
     ],
@@ -54,6 +56,7 @@ const SECTIONS = [
       { id: "customer.tax", label: "Tax" },
       { id: "customer.promoCode", label: "Promo Code" },
       { id: "customer.claim", label: "Claim" },
+      { id: "customer.brandVisibility", label: "Brand Visibility" },
       { id: "customer.notification", label: "Notifications" },
       { id: "customer.invoice", label: "Invoice" },
       { id: "customer.settlement", label: "Settlement" },
@@ -68,6 +71,8 @@ const SECTIONS = [
     icon: Lock,
     children: [
       { id: "security.otp", label: "OTP" },
+      { id: "security.signup", label: "Signup" },
+      { id: "security.session", label: "Session & Tracking" },
       { id: "security.accountDeletion", label: "Account Deletion" },
     ],
   },
@@ -129,6 +134,13 @@ const EMPTY_SHOWCASE = {
   allowedVideos: [],
   isActive: true,
 };
+// Onboarding v2 limits (admin doc #100 "Onboarding KYC"). Defaults are the
+// server's own, so a document missing a key still shows the real number.
+const EMPTY_ONBOARDING = { maxSubCategories: 3, maxKycDocuments: 10, deedVersion: "v1" };
+const EMPTY_BRAND_FEATURES = { maxActive: 10 };
+const EMPTY_KYC = { reuseDays: 30 };
+// Only EXTRA_DAYS is live; WALLET / T_COINS are refused by the server (422).
+const EMPTY_UPGRADE_CREDIT = { isEnabled: true, minCurrentPlanMonths: 12, leftoverMode: "EXTRA_DAYS" };
 const EMPTY_SUBSCRIPTION = {
   gstPercentage: 18,
   isGstInclusive: false,
@@ -154,6 +166,9 @@ const EMPTY_SUBSCRIPTION = {
   isPushNotificationEnabled: true,
   isWhatsAppNotificationEnabled: false,
   isActive: true,
+  maxPlanDurationMonths: 180,
+  minGatewayAmount: 1,
+  upgradeCredit: EMPTY_UPGRADE_CREDIT,
 };
 
 const EMPTY_CONVENIENCE_FEE = { isEnabled: true, slabSize: 0, feePerSlab: 0, maxFee: 0, chargeWhenNoOffer: false };
@@ -168,7 +183,9 @@ const EMPTY_CLAIM = {
   allowWhenVendorPlanExpired: false,
   vendorPlanExpiredGraceDays: 0,
   redemptionWindowHours: 24,
+  requireVendorVerifiedBank: false,
 };
+const EMPTY_BRAND_VISIBILITY = { requireShowcase: false };
 const EMPTY_CUSTOMER_NOTIFICATION = {
   isEmailNotificationEnabled: true,
   isPushNotificationEnabled: true,
@@ -229,6 +246,21 @@ const EMPTY_OTP = {
   review: EMPTY_OTP_REVIEW,
 };
 const EMPTY_ACCOUNT_DELETION = { graceDays: 30, requireOtpForAll: false };
+// 0 on any signup field means "off", never "now" (admin doc #100).
+const EMPTY_SIGNUP = {
+  pendingAccountDays: 7,
+  outletNumberHoldHours: 72,
+  outletHoldReminderHours: 24,
+  signupAttemptRetentionDays: 180,
+};
+const SESSION_ROLES = ["CUSTOMER", "VENDOR", "SUB_VENDOR", "ADMIN"];
+const SESSION_ROLE_LABEL = { CUSTOMER: "Customer", VENDOR: "Vendor", SUB_VENDOR: "Outlet Manager", ADMIN: "Admin" };
+const EMPTY_SESSION = {
+  activeWindowDays: 30,
+  idleLogoutDays: 0,
+  maxLoginAgeDays: { CUSTOMER: 30, VENDOR: 30, SUB_VENDOR: 30, ADMIN: 30 },
+};
+const EMPTY_TRACKING = { isEnabled: true };
 
 const EMPTY_ADMIN_NOTIFICATION = {
   isEmailNotificationEnabled: true,
@@ -272,13 +304,21 @@ function apiToForm(settings) {
     vendor: {
       voucher: { ...EMPTY_VOUCHER, ...(vendor.voucher || {}) },
       showcase: { ...EMPTY_SHOWCASE, ...(vendor.showcase || {}) },
-      subscription: { ...EMPTY_SUBSCRIPTION, ...(vendor.subscription || {}) },
+      subscription: {
+        ...EMPTY_SUBSCRIPTION,
+        ...(vendor.subscription || {}),
+        upgradeCredit: { ...EMPTY_UPGRADE_CREDIT, ...(vendor.subscription?.upgradeCredit || {}) },
+      },
+      onboarding: { ...EMPTY_ONBOARDING, ...(vendor.onboarding || {}) },
+      brandFeatures: { ...EMPTY_BRAND_FEATURES, ...(vendor.brandFeatures || {}) },
+      kyc: { ...EMPTY_KYC, ...(vendor.kyc || {}) },
     },
     customer: {
       convenienceFee: { ...EMPTY_CONVENIENCE_FEE, ...(customer.convenienceFee || {}) },
       tax: { ...EMPTY_TAX, ...(customer.tax || {}) },
       promoCode: { ...EMPTY_PROMO_CODE, ...(customer.promoCode || {}) },
       claim: { ...EMPTY_CLAIM, ...(customer.claim || {}) },
+      brandVisibility: { ...EMPTY_BRAND_VISIBILITY, ...(customer.brandVisibility || {}) },
       notification: { ...EMPTY_CUSTOMER_NOTIFICATION, ...(customer.notification || {}) },
       invoice: { ...EMPTY_INVOICE, ...(customer.invoice || {}) },
       settlement,
@@ -293,6 +333,13 @@ function apiToForm(settings) {
         review: { ...EMPTY_OTP_REVIEW, ...(security.otp?.review || {}) },
       },
       accountDeletion: { ...EMPTY_ACCOUNT_DELETION, ...(security.accountDeletion || {}) },
+      signup: { ...EMPTY_SIGNUP, ...(security.signup || {}) },
+      session: {
+        ...EMPTY_SESSION,
+        ...(security.session || {}),
+        maxLoginAgeDays: { ...EMPTY_SESSION.maxLoginAgeDays, ...(security.session?.maxLoginAgeDays || {}) },
+      },
+      tracking: { ...EMPTY_TRACKING, ...(security.tracking || {}) },
     },
     admin: {
       notification: { ...EMPTY_ADMIN_NOTIFICATION, ...(admin.notification || {}) },
@@ -334,6 +381,18 @@ function buildSavePayload(sectionId, form) {
   // shown on their own tab for clarity, but saved as part of subscription.
   if (sectionId === "vendor.notification") return { vendor: { subscription: form.vendor.subscription } };
 
+  // One tab, three small vendor blocks — the server merges each block on its
+  // own, so sending them together is one PUT, same as any other tab.
+  if (sectionId === "vendor.onboarding") {
+    const { onboarding, brandFeatures, kyc } = form.vendor;
+    return { vendor: { onboarding, brandFeatures, kyc } };
+  }
+
+  // Session rules and the tracking switch share one tab.
+  if (sectionId === "security.session") {
+    return { security: { session: form.security.session, tracking: form.security.tracking } };
+  }
+
   const [group, key] = sectionId.split(".");
 
   if (group === "app") {
@@ -369,6 +428,15 @@ function checkRange(label, value, min, max, { nullable = false } = {}) {
   return "";
 }
 
+// For fields the server only floors (no upper limit) — onboarding limits,
+// signup timings.
+function checkMin(label, value, min) {
+  if (value === null || value === undefined || value === "") return `${label} is required.`;
+  if (!Number.isInteger(value)) return `${label} must be a whole number.`;
+  if (value < min) return `${label} cannot be below ${min}.`;
+  return "";
+}
+
 function validateSection(sectionId, form) {
   const errors = [];
   if (sectionId === "security.otp") {
@@ -387,6 +455,43 @@ function validateSection(sectionId, form) {
   if (sectionId === "security.accountDeletion") {
     errors.push(checkRange("Grace period", form.security.accountDeletion.graceDays, 1, 1095));
   }
+  if (sectionId === "vendor.subscription") {
+    const s = form.vendor.subscription;
+    errors.push(
+      checkRange("Max plan duration", s.maxPlanDurationMonths, 1, 600),
+      checkRange("Credit minimum plan length", s.upgradeCredit.minCurrentPlanMonths, 0, 600),
+    );
+    if (!(s.minGatewayAmount >= 0 && s.minGatewayAmount <= 100)) {
+      errors.push("Min gateway amount must be between ₹0 and ₹100.");
+    }
+  }
+  if (sectionId === "vendor.onboarding") {
+    const deed = (form.vendor.onboarding.deedVersion || "").trim();
+    errors.push(
+      checkMin("Max subcategories", form.vendor.onboarding.maxSubCategories, 1),
+      checkMin("Max KYC documents", form.vendor.onboarding.maxKycDocuments, 1),
+      deed.length < 1 || deed.length > 40 ? "Deed version must be 1–40 characters." : "",
+      checkMin("Max active features", form.vendor.brandFeatures.maxActive, 1),
+      checkMin("KYC result reuse", form.vendor.kyc.reuseDays, 0),
+    );
+  }
+  if (sectionId === "security.signup") {
+    const s = form.security.signup;
+    errors.push(
+      checkMin("Pending account cleanup", s.pendingAccountDays, 0),
+      checkMin("Outlet number hold", s.outletNumberHoldHours, 0),
+      checkMin("Hold reminder", s.outletHoldReminderHours, 0),
+      checkMin("Signup audit retention", s.signupAttemptRetentionDays, 0),
+    );
+  }
+  if (sectionId === "security.session") {
+    const s = form.security.session;
+    errors.push(
+      checkRange("Active window", s.activeWindowDays, 1, 365),
+      checkRange("Idle logout", s.idleLogoutDays, 0, 365),
+      ...SESSION_ROLES.map((r) => checkRange(`${SESSION_ROLE_LABEL[r]} max login age`, s.maxLoginAgeDays[r], 1, 365)),
+    );
+  }
   if (sectionId === "app.version") {
     ["minBuild", "latestBuild"].forEach((k) =>
       ["android", "ios", "web"].forEach((p) =>
@@ -399,6 +504,58 @@ function validateSection(sectionId, form) {
     if ((form.app.updateMessage || "").length > 300) errors.push("Update message cannot exceed 300 characters.");
   }
   return errors.filter(Boolean)[0] || "";
+}
+
+/* -------------------------------------------------------------------------
+ * Saves that hit live users within ~30 seconds (the server's settings cache)
+ * and can't be taken back for the people already affected: turning on a
+ * brand-hiding switch, or shortening how long a login lasts. Compared with
+ * the last saved copy, so only the risky direction asks — turning a switch
+ * off, or raising a limit, saves straight away.
+ * ---------------------------------------------------------------------- */
+function riskOfSave(sectionId, form, saved) {
+  if (
+    sectionId === "customer.claim" &&
+    form.customer.claim.requireVendorVerifiedBank &&
+    !saved.customer.claim.requireVendorVerifiedBank
+  ) {
+    return {
+      title: "Hide brands without a verified bank?",
+      description:
+        "Every brand whose bank is not verified loses its vouchers from customer listings, and new claims are refused. This reaches every server within 30 seconds. Turn it on in production only after the bank report is clean.",
+      confirmLabel: "Turn on",
+    };
+  }
+  if (
+    sectionId === "customer.brandVisibility" &&
+    form.customer.brandVisibility.requireShowcase &&
+    !saved.customer.brandVisibility.requireShowcase
+  ) {
+    return {
+      title: "Hide brands without an album?",
+      description: `Every brand with no customer-visible album (visible, active, at least ${form.vendor.showcase.minItemsPerSection} photos or videos) disappears from the customer app, with its vouchers. This reaches every server within 30 seconds. Run the visibility report first.`,
+      confirmLabel: "Turn on",
+    };
+  }
+  if (sectionId === "security.session") {
+    const now = form.security.session;
+    const before = saved.security.session;
+    const lowered = SESSION_ROLES.filter((r) => now.maxLoginAgeDays[r] < before.maxLoginAgeDays[r]);
+    const idleTightened = now.idleLogoutDays > 0 && (before.idleLogoutDays === 0 || now.idleLogoutDays < before.idleLogoutDays);
+    if (lowered.length || idleTightened) {
+      const parts = [];
+      if (lowered.length) {
+        parts.push(
+          `${lowered.map((r) => SESSION_ROLE_LABEL[r]).join(", ")}: everyone whose login is older than the new limit is signed out on their next request.`,
+        );
+      }
+      if (idleTightened) parts.push(`Anyone idle for ${now.idleLogoutDays} days or more is signed out.`);
+      if (lowered.includes("ADMIN")) parts.push("This can include you.");
+      parts.push("Signing in again works straight away.");
+      return { title: "Sign people out?", description: parts.join(" "), confirmLabel: "Save and sign out" };
+    }
+  }
+  return null;
 }
 
 /* -------------------------------------------------------------------------
@@ -685,6 +842,8 @@ export default function Settings() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [savedSection, setSavedSection] = useState("");
+  // { title, description, confirmLabel } while a risky save waits for "Are you sure?".
+  const [pendingRisk, setPendingRisk] = useState(null);
 
   const setVendorField = (section, field, value) =>
     setForm((prev) => ({ ...prev, vendor: { ...prev.vendor, [section]: { ...prev.vendor[section], [field]: value } } }));
@@ -715,16 +874,25 @@ export default function Settings() {
     setSavedSection("");
   };
 
-  const handleSave = async () => {
-    setSaving(true);
+  const handleSave = () => {
     setSaveError("");
     setSavedSection("");
     const clientError = validateSection(activeSection, form);
     if (clientError) {
       setSaveError(clientError);
-      setSaving(false);
       return;
     }
+    const saved = settingsQuery.data ? apiToForm(settingsQuery.data?.data ?? settingsQuery.data) : null;
+    const risk = saved ? riskOfSave(activeSection, form, saved) : null;
+    if (risk) {
+      setPendingRisk(risk);
+      return;
+    }
+    runSave();
+  };
+
+  const runSave = async () => {
+    setSaving(true);
     try {
       await updateSettings(buildSavePayload(activeSection, form));
       setSavedSection(activeSection);
@@ -1007,6 +1175,66 @@ export default function Settings() {
                 </div>
               )}
 
+              {/* ---------------- Vendor > Onboarding & KYC ---------------- */}
+              {activeSection === "vendor.onboarding" && (
+                <div className="space-y-4">
+                  <Card title="Onboarding">
+                    <NumberField
+                      label="Max Subcategories"
+                      value={form.vendor.onboarding.maxSubCategories}
+                      onChange={(v) => setVendorField("onboarding", "maxSubCategories", v)}
+                      suffix="per brand"
+                      hint="At least 1. Default 3."
+                    />
+                    <NumberField
+                      label="Max KYC Documents"
+                      value={form.vendor.onboarding.maxKycDocuments}
+                      onChange={(v) => setVendorField("onboarding", "maxKycDocuments", v)}
+                      suffix="per brand"
+                      hint="At least 1. Default 10."
+                    />
+                    <TextField
+                      label="Partnership Deed Version"
+                      value={form.vendor.onboarding.deedVersion}
+                      onChange={(v) => setVendorField("onboarding", "deedVersion", v)}
+                      placeholder="e.g. v1"
+                    />
+                  </Card>
+                  <Card title="Brand Features & KYC">
+                    <NumberField
+                      label="Max Active Features"
+                      value={form.vendor.brandFeatures.maxActive}
+                      onChange={(v) => setVendorField("brandFeatures", "maxActive", v)}
+                      suffix="per brand"
+                      hint="At least 1. Default 10."
+                    />
+                    <NumberField
+                      label="KYC Result Reuse"
+                      value={form.vendor.kyc.reuseDays}
+                      onChange={(v) => setVendorField("kyc", "reuseDays", v)}
+                      suffix="days"
+                      hint="0 = never reuse. Default 30."
+                    />
+                  </Card>
+                  <div className="space-y-1.5 px-1 text-[11px] normal-case text-neutral-500">
+                    <p>
+                      Subcategories: how many a brand can pick inside its category. KYC documents: business documents only —
+                      the owner&apos;s ID is not counted.
+                    </p>
+                    <p>
+                      Lowering a limit never removes what a brand already has; it applies the next time the brand saves.
+                    </p>
+                    <p>
+                      Deed version is written on every new acceptance. Changing it does not ask anyone to accept again.
+                    </p>
+                    <p>
+                      KYC result reuse: a brand verifying the same PAN, GSTIN or bank account again within this many days
+                      reuses its last verified result instead of a new paid call. 0 makes every verify a paid call.
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {/* ---------------- Vendor > Subscription ---------------- */}
               {activeSection === "vendor.subscription" && (
                 <div className="space-y-4">
@@ -1153,6 +1381,64 @@ export default function Settings() {
                         onChange={(v) => setVendorField("subscription", "expiryReminderDays", v)}
                         placeholder="e.g. 7"
                       />
+                    </div>
+                  </Card>
+
+                  <Card title="Plan Length & Upgrade Credit">
+                    <NumberField
+                      label="Max Plan Duration"
+                      value={form.vendor.subscription.maxPlanDurationMonths}
+                      onChange={(v) => setVendorField("subscription", "maxPlanDurationMonths", v)}
+                      suffix="months"
+                      hint="1–600. Default 180 (15 years)."
+                    />
+                    <NumberField
+                      label="Min Gateway Amount"
+                      value={form.vendor.subscription.minGatewayAmount}
+                      onChange={(v) => setVendorField("subscription", "minGatewayAmount", v)}
+                      suffix="₹"
+                      hint="0–100. Default ₹1."
+                    />
+                    <NumberField
+                      label="Credit: Min Plan Length"
+                      value={form.vendor.subscription.upgradeCredit.minCurrentPlanMonths}
+                      onChange={(v) =>
+                        setVendorField("subscription", "upgradeCredit", {
+                          ...form.vendor.subscription.upgradeCredit,
+                          minCurrentPlanMonths: v,
+                        })
+                      }
+                      suffix="months"
+                      hint="0–600. Default 12."
+                    />
+                    <ToggleField
+                      label="Upgrade Credit Enabled"
+                      checked={form.vendor.subscription.upgradeCredit.isEnabled}
+                      onChange={(v) =>
+                        setVendorField("subscription", "upgradeCredit", { ...form.vendor.subscription.upgradeCredit, isEnabled: v })
+                      }
+                    />
+                    <SelectField
+                      label="Leftover Credit"
+                      value={form.vendor.subscription.upgradeCredit.leftoverMode}
+                      options={["EXTRA_DAYS"]}
+                      onChange={(v) =>
+                        setVendorField("subscription", "upgradeCredit", { ...form.vendor.subscription.upgradeCredit, leftoverMode: v })
+                      }
+                    />
+                    <div className="space-y-1.5 text-[10.5px] normal-case text-neutral-500 sm:col-span-3">
+                      <p>
+                        Max plan duration: the longest plan that can be created or granted. Lowering it does not change
+                        terms already sold.
+                      </p>
+                      <p>
+                        Min gateway amount: a bill below this is rounded to ₹0 and settles without Razorpay.
+                      </p>
+                      <p>
+                        Upgrade credit: when a plan is replaced early, its unused paid value comes off the new bill (after
+                        promo, before GST). A plan shorter than the minimum length gets no credit. Leftover credit becomes
+                        extra days on the new plan — wallet and T-coins are not live yet.
+                      </p>
                     </div>
                   </Card>
                 </div>
@@ -1311,6 +1597,43 @@ export default function Settings() {
                     onChange={(v) => setCustomerField("claim", "redemptionWindowHours", v)}
                     suffix="hours"
                   />
+                  <ToggleField
+                    label="Require Verified Vendor Bank"
+                    checked={form.customer.claim.requireVendorVerifiedBank}
+                    onChange={(v) => setCustomerField("claim", "requireVendorVerifiedBank", v)}
+                  />
+                  <p className="text-[10.5px] normal-case text-neutral-500 sm:col-span-3">
+                    Require verified vendor bank: when on, a brand whose bank is not verified loses its vouchers from
+                    customer listings, and new claims are refused (&quot;not accepting&quot;). Turn it on in production
+                    only after the bank report is clean. Default off.
+                  </p>
+                </Card>
+              )}
+
+              {/* ---------------- Customer > Brand Visibility ---------------- */}
+              {activeSection === "customer.brandVisibility" && (
+                <Card title="Brand Visibility">
+                  <ToggleField
+                    label="Require Showcase Album"
+                    checked={form.customer.brandVisibility.requireShowcase}
+                    onChange={(v) => setCustomerField("brandVisibility", "requireShowcase", v)}
+                  />
+                  <div className="space-y-1.5 text-[10.5px] normal-case text-neutral-500 sm:col-span-3">
+                    <p>
+                      On: a brand with no customer-visible album — visible, active, and at least{" "}
+                      {form.vendor.showcase.minItemsPerSection} photos or videos (Vendor → Showcase → Min Items / Section) —
+                      is hidden from customers everywhere, with its vouchers. Brand lists show it as &quot;no visible
+                      showcase&quot;.
+                    </p>
+                    <p>
+                      Off: a brand without an album still shows on its profile, in search and by link. A brand with no live
+                      voucher and no album stays off the home feed either way.
+                    </p>
+                    <p>
+                      Before turning it on, run the visibility report (node scripts/reportCustomerBrandVisibility.js) to see
+                      which brands would disappear. Default off.
+                    </p>
+                  </div>
                 </Card>
               )}
 
@@ -1699,6 +2022,111 @@ export default function Settings() {
                 </div>
               )}
 
+              {/* ---------------- Security > Signup ---------------- */}
+              {activeSection === "security.signup" && (
+                <Card title="Signup">
+                  <NumberField
+                    label="Pending Account Cleanup"
+                    value={form.security.signup.pendingAccountDays}
+                    onChange={(v) => setSecurityField("signup", "pendingAccountDays", v)}
+                    suffix="days"
+                    hint="0 = off. Default 7."
+                  />
+                  <NumberField
+                    label="Outlet Number Hold"
+                    value={form.security.signup.outletNumberHoldHours}
+                    onChange={(v) => setSecurityField("signup", "outletNumberHoldHours", v)}
+                    suffix="hours"
+                    hint="0 = off. Default 72."
+                  />
+                  <NumberField
+                    label="Hold Reminder"
+                    value={form.security.signup.outletHoldReminderHours}
+                    onChange={(v) => setSecurityField("signup", "outletHoldReminderHours", v)}
+                    suffix="hours"
+                    hint="0 = off. Default 24."
+                  />
+                  <NumberField
+                    label="Signup Audit Retention"
+                    value={form.security.signup.signupAttemptRetentionDays}
+                    onChange={(v) => setSecurityField("signup", "signupAttemptRetentionDays", v)}
+                    suffix="days"
+                    hint="0 = keep forever. Default 180."
+                  />
+                  <div className="space-y-1.5 text-[10.5px] normal-case text-neutral-500 sm:col-span-3">
+                    <p>0 always switches a setting off — it never means &quot;now&quot;.</p>
+                    <p>
+                      Pending account cleanup: a self-signup that never entered its OTP is removed this many days after its
+                      last code.
+                    </p>
+                    <p>
+                      Outlet number hold: a new outlet whose manager never verifies is cancelled after this many hours and
+                      its number is freed. The vendor is reminded this many hours before (Hold Reminder).
+                    </p>
+                    <p>Signup audit retention: how long signup attempts stay in the signup report.</p>
+                  </div>
+                </Card>
+              )}
+
+              {/* ---------------- Security > Session & Tracking ---------------- */}
+              {activeSection === "security.session" && (
+                <div className="space-y-4">
+                  <Card title="Max Login Age">
+                    {SESSION_ROLES.map((role) => (
+                      <NumberField
+                        key={role}
+                        label={SESSION_ROLE_LABEL[role]}
+                        value={form.security.session.maxLoginAgeDays[role]}
+                        onChange={(v) =>
+                          setSecurityField("session", "maxLoginAgeDays", {
+                            ...form.security.session.maxLoginAgeDays,
+                            [role]: v,
+                          })
+                        }
+                        suffix="days"
+                        hint="1–365. Default 30."
+                      />
+                    ))}
+                  </Card>
+                  <Card title="Activity">
+                    <NumberField
+                      label="Idle Logout"
+                      value={form.security.session.idleLogoutDays}
+                      onChange={(v) => setSecurityField("session", "idleLogoutDays", v)}
+                      suffix="days"
+                      hint="0 = off. 0–365."
+                    />
+                    <NumberField
+                      label="Active Window"
+                      value={form.security.session.activeWindowDays}
+                      onChange={(v) => setSecurityField("session", "activeWindowDays", v)}
+                      suffix="days"
+                      hint="Reports only. 1–365."
+                    />
+                    <ToggleField
+                      label="Platform Tracking"
+                      checked={form.security.tracking.isEnabled}
+                      onChange={(v) => setSecurityField("tracking", "isEnabled", v)}
+                    />
+                  </Card>
+                  <div className="space-y-1.5 px-1 text-[11px] normal-case">
+                    <p className="text-amber-600 dark:text-amber-400">
+                      Lowering a max login age, or turning idle logout on, signs people out on their next request — for that
+                      role, everyone whose login is older than the new limit. Raising is safe. Don&apos;t lower Customer
+                      during a store review.
+                    </p>
+                    <p className="text-neutral-500">
+                      Values above 30 days have no effect today: every login token expires at 30 days anyway.
+                    </p>
+                    <p className="text-neutral-500">
+                      Active window only decides who counts as &quot;active&quot; in the platform report; it never blocks
+                      anyone. Platform tracking off stops recording devices and last-seen — requests are never affected,
+                      and the session rules above keep working.
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {/* ---------------- Security > Account Deletion ---------------- */}
               {activeSection === "security.accountDeletion" && (
                 <Card title="Account Deletion">
@@ -2044,6 +2472,20 @@ export default function Settings() {
           </div>
         )}
       </div>
+
+      <ConfirmActionModal
+        open={Boolean(pendingRisk)}
+        tone="danger"
+        icon={AlertTriangle}
+        title={pendingRisk?.title}
+        description={<span className="normal-case">{pendingRisk?.description}</span>}
+        confirmLabel={pendingRisk?.confirmLabel}
+        onClose={() => setPendingRisk(null)}
+        onConfirm={() => {
+          setPendingRisk(null);
+          runSave();
+        }}
+      />
     </div>
   );
 }

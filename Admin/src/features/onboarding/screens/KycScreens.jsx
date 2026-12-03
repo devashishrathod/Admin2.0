@@ -335,6 +335,27 @@ function VerifyResult({ result, children }) {
 
 const PAID_NOTE = "Each check is a paid provider call — verify once, after the number is final.";
 
+/** The form and its verify button on the left, the check's answer on the
+ *  right (stacked on small screens). `right` is empty until a check ran. */
+function VerifySplit({ left, right, emptyText }) {
+  return (
+    <div className="grid gap-5 lg:grid-cols-2">
+      <div className="flex flex-col gap-4">{left}</div>
+      <div className="flex flex-col gap-3">{right || <Section dashed title="Not verified yet" description={emptyText} />}</div>
+    </div>
+  );
+}
+
+/** A verify button with the paid-check note under it. */
+function VerifyAction({ button, note = PAID_NOTE }) {
+  return (
+    <div className="flex flex-col items-start gap-1.5">
+      {button}
+      <span className="text-[12.5px] text-neutral-500 dark:text-neutral-400">{note}</span>
+    </div>
+  );
+}
+
 /* ---- GST_VERIFICATION (GST path) ---------------------------------- */
 export function GstScreen({ brandId, eyebrow, onAdvance, onBack, isCurrent = true }) {
   const [gst, setGst] = useState("");
@@ -421,17 +442,29 @@ export function PanScreen({ brandId, status, eyebrow, onAdvance, onBack, isCurre
           )}
         </Note>
       )}
-      <VerifyRow button={<PrimaryButton tone="dark" busy={verifying} disabled={!valid} onClick={() => verify(() => verifyPan(brandId, pan))}>Verify PAN</PrimaryButton>}>
-        <Field label="PAN number" error={pan && !valid ? "Format: ABCDE1234F" : ""}>
-          <input className={`${inputCls} font-mono uppercase tracking-wider`} value={pan} maxLength={10} onChange={(e) => { setPan(e.target.value.toUpperCase().trim()); reset(); }} placeholder="ABCDE1234F" />
-        </Field>
-      </VerifyRow>
-      <VerifyResult result={result}>
-        <KeyValue label="Name on PAN" value={result?.nameOnRecord} />
-        <KeyValue label="PAN type" value={result?.panType} />
-        <KeyValue label="Suggested business type" value={entityLabel(result?.suggestedEntity)} />
-      </VerifyResult>
-      <Note tone="muted">{PAID_NOTE} A PAN already used by another brand stops with a clear message.</Note>
+      <VerifySplit
+        emptyText="Enter the PAN, then verify. The result shows here."
+        left={
+          <>
+            <Field label="PAN number" error={pan && !valid ? "Format: ABCDE1234F" : ""}>
+              <input className={`${inputCls} font-mono uppercase tracking-wider`} value={pan} maxLength={10} onChange={(e) => { setPan(e.target.value.toUpperCase().trim()); reset(); }} placeholder="ABCDE1234F" />
+            </Field>
+            <VerifyAction
+              button={<PrimaryButton tone="dark" busy={verifying} disabled={!valid} onClick={() => verify(() => verifyPan(brandId, pan))}>Verify PAN</PrimaryButton>}
+              note={`${PAID_NOTE} A PAN already used by another brand stops with a clear message.`}
+            />
+          </>
+        }
+        right={
+          result && (
+            <VerifyResult result={result}>
+              <KeyValue label="Name on PAN" value={result?.nameOnRecord} />
+              <KeyValue label="PAN type" value={result?.panType} />
+              <KeyValue label="Suggested business type" value={entityLabel(result?.suggestedEntity)} />
+            </VerifyResult>
+          )
+        }
+      />
     </ScreenShell>
   );
 }
@@ -499,18 +532,25 @@ export function OwnerVerificationScreen({ brandId, status, eyebrow, onAdvance, o
       </div>
 
       {method === "PAN" ? (
-        <>
-          <VerifyRow button={<PrimaryButton tone="dark" busy={verifying} disabled={!panValid} onClick={() => verify(() => verifyPan(brandId, pan))}>Verify PAN</PrimaryButton>}>
-            <Field label="Owner's PAN" error={pan && !panValid ? "Format: ABCDE1234F" : ""}>
-              <input className={`${inputCls} font-mono uppercase tracking-wider`} value={pan} maxLength={10} onChange={(e) => { setPan(e.target.value.toUpperCase().trim()); reset(); }} placeholder="ABCDE1234F" />
-            </Field>
-          </VerifyRow>
-          <VerifyResult result={result}>
-            <KeyValue label="Name on PAN" value={result?.nameOnRecord} />
-            <KeyValue label="PAN type" value={result?.panType} />
-          </VerifyResult>
-          <Note tone="muted">{PAID_NOTE}</Note>
-        </>
+        <VerifySplit
+          emptyText="Enter the owner's PAN, then verify. The result shows here."
+          left={
+            <>
+              <Field label="Owner's PAN" error={pan && !panValid ? "Format: ABCDE1234F" : ""}>
+                <input className={`${inputCls} font-mono uppercase tracking-wider`} value={pan} maxLength={10} onChange={(e) => { setPan(e.target.value.toUpperCase().trim()); reset(); }} placeholder="ABCDE1234F" />
+              </Field>
+              <VerifyAction button={<PrimaryButton tone="dark" busy={verifying} disabled={!panValid} onClick={() => verify(() => verifyPan(brandId, pan))}>Verify PAN</PrimaryButton>} />
+            </>
+          }
+          right={
+            result && (
+              <VerifyResult result={result}>
+                <KeyValue label="Name on PAN" value={result?.nameOnRecord} />
+                <KeyValue label="PAN type" value={result?.panType} />
+              </VerifyResult>
+            )
+          }
+        />
       ) : (
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="ID type">
@@ -559,30 +599,42 @@ export function BankScreen({ brandId, eyebrow, onAdvance, onBack, isCurrent = tr
         />
       }
     >
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Field label="Account number" error={account && !accountOk ? "9–18 digits" : ""}>
-          <input className={`${inputCls} font-mono`} inputMode="numeric" value={account} onChange={(e) => { setAccount(e.target.value.replace(/\D/g, "")); reset(); }} />
-        </Field>
-        <Field label="IFSC" error={ifsc && !ifscOk ? "Format: HDFC0001234" : ""}>
-          <input className={`${inputCls} font-mono uppercase`} maxLength={11} value={ifsc} onChange={(e) => { setIfsc(e.target.value.toUpperCase().trim()); reset(); }} />
-        </Field>
-        <Field label="Account type">
-          <select className={inputCls} value={accountType} onChange={(e) => setAccountType(e.target.value)}>
-            {BANK_ACCOUNT_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-          </select>
-        </Field>
-      </div>
-      <div className="flex flex-wrap items-center gap-3">
-        <PrimaryButton tone="dark" busy={verifying} disabled={!accountOk || !ifscOk} onClick={() => verify(() => verifyBank(brandId, { accountNumber: account, ifscCode: ifsc }))}>
-          Verify account (₹1 test)
-        </PrimaryButton>
-        <span className="text-[12.5px] text-neutral-500 dark:text-neutral-400">{PAID_NOTE}</span>
-      </div>
-      <VerifyResult result={result}>
-        <KeyValue label="Name at bank" value={result?.nameOnRecord} />
-        <KeyValue label="Account" value={result?.details?.maskedAccountNumber} mono />
-        <KeyValue label="Bank" value={[result?.bankName, result?.branchName].filter(Boolean).join(" · ")} />
-      </VerifyResult>
+      <VerifySplit
+        emptyText="Fill the account number and IFSC, then verify. The result shows here."
+        left={
+          <>
+            <Field label="Account number" error={account && !accountOk ? "9–18 digits" : ""}>
+              <input className={`${inputCls} font-mono`} inputMode="numeric" value={account} onChange={(e) => { setAccount(e.target.value.replace(/\D/g, "")); reset(); }} />
+            </Field>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="IFSC" error={ifsc && !ifscOk ? "Format: HDFC0001234" : ""}>
+                <input className={`${inputCls} font-mono uppercase`} maxLength={11} value={ifsc} onChange={(e) => { setIfsc(e.target.value.toUpperCase().trim()); reset(); }} />
+              </Field>
+              <Field label="Account type">
+                <select className={inputCls} value={accountType} onChange={(e) => setAccountType(e.target.value)}>
+                  {BANK_ACCOUNT_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+                </select>
+              </Field>
+            </div>
+            <VerifyAction
+              button={
+                <PrimaryButton tone="dark" busy={verifying} disabled={!accountOk || !ifscOk} onClick={() => verify(() => verifyBank(brandId, { accountNumber: account, ifscCode: ifsc }))}>
+                  Verify account
+                </PrimaryButton>
+              }
+            />
+          </>
+        }
+        right={
+          result && (
+            <VerifyResult result={result}>
+              <KeyValue label="Name at bank" value={result?.nameOnRecord} />
+              <KeyValue label="Account" value={result?.details?.maskedAccountNumber} mono />
+              <KeyValue label="Bank" value={[result?.bankName, result?.branchName].filter(Boolean).join(" · ")} />
+            </VerifyResult>
+          )
+        }
+      />
       <Note tone="warn">If skipped, onboarding can still finish, but the brand can't publish vouchers until a verified bank account is added.</Note>
     </ScreenShell>
   );

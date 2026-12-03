@@ -273,6 +273,27 @@ export const GRANT_RULES = { noteMin: 3, noteMax: 500, referenceMax: 80 };
 // Offline deed note (#25g): 2–1000 characters.
 export const DEED_NOTE = { min: 2, max: 1000 };
 
+// The partnership deed as the vendor panel shows it on PARTNERSHIP_DEED
+// (VenderPanel onboarding-v2 constants/onboardingOptions.js). Keep in step
+// with the vendor copy, so the admin sees the same terms the vendor agrees to.
+export const PARTNER_AGREEMENT_URL = "https://trydood.com/partner-agreement";
+export const TERMS_URL = "https://trydood.com/terms-of-service";
+export const PARTNER_SUPPORT_EMAIL = "support@trydood.com";
+export const PARTNER_TERMS = [
+  {
+    title: "Partnership Scope",
+    body: "This agreement governs the relationship between Trydood and the Partner for the purpose of delivering services as outlined in the onboarding documentation.",
+  },
+  {
+    title: "Roles & Responsibilities",
+    body: "The Partner agrees to maintain accurate business information, comply with applicable laws, and fulfil all obligations as described in the Trydood Partner Handbook.",
+  },
+  {
+    title: "Revenue & Payments",
+    body: "Payouts will be processed per the agreed schedule. Trydood reserves the right to withhold payments in case of policy violations or disputed transactions.",
+  },
+];
+
 // File rules the server applies to KYC files (checked here only to save a failed upload).
 export const DOCUMENT_RULES = {
   maxSizeBytes: 5 * 1024 * 1024,

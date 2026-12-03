@@ -19,15 +19,16 @@ import {
   Receipt,
   Tag,
   Calendar,
-  X,
   ChevronRight,
   RefreshCw,
   LayoutDashboard,
   Landmark,
   History,
   Eye,
+  Pencil,
 } from "lucide-react";
-import { BrandAvatar, StatusBadge, SectionCard, EmptyState, ToggleSwitch, StatChip } from "../brand/BrandShared";
+import { BrandAvatar, StatusBadge, SectionCard, EmptyState, ToggleSwitch, StatChip, inputClass } from "../brand/BrandShared";
+import { V2Modal, ModalAlert, FormField, Btn, Count } from "../brand/v2/shared";
 import CommonEmptyState from "../../components/common/EmptyState";
 import { REJECTION_REASONS } from "../brand/data/BrandData";
 import { useBrandDetails } from "../brand/queries/brandQueries";
@@ -41,6 +42,7 @@ import SystemVerifyCard from "../brand/v2/SystemVerifyCard";
 import VerificationTimeline from "../brand/v2/VerificationTimeline";
 import { useStatusRaw } from "../brand/v2/hooks";
 import { approvalState } from "../brand/v2/util";
+import { AFTER_SUBMIT } from "../onboarding/onboardingFlow";
 import { isNotFoundMessage, MISSING, orText } from "../../utils/helpers";
 import Loader from "../../components/common/Loader";
 import ValueOr from "../../components/common/ValueOr";
@@ -192,6 +194,210 @@ function TabBar({ tabs, active, onChange }) {
   );
 }
 
+/* ---- Decision modals ---------------------------------------------------
+   Same frame as the brand page's edit modals (V2Modal). Each `onConfirm`
+   resolves true on success, and the modal closes. On a failure (e.g. a 409 —
+   the page re-reads the latest state) what was typed stays, and the error
+   shows inside the modal too: the page banner sits behind the overlay. */
+
+// Where the offline deed is recorded once the vendor has submitted (the
+// wizard is locked then): the brand page's Partnership deed card.
+const deedLink = (brandId) => `/brands/${brandId}?tab=${encodeURIComponent("Onboarding & KYC")}`;
+
+function ApproveModal({ brandId, brandName, gate, busy, actionError, onConfirm, onClose }) {
+  const [note, setNote] = useState("");
+  const [tried, setTried] = useState(false);
+  const blocked = gate?.approveBlocked || null;
+  const confirm = gate?.approveConfirm || null;
+
+  const submit = async () => {
+    if (busy || blocked) return;
+    setTried(true);
+    if (await onConfirm(note.trim())) onClose();
+  };
+
+  return (
+    <V2Modal
+      icon={CheckCircle2}
+      tint="emerald"
+      title="Approve brand"
+      subtitle={`${brandName} goes live for customers.`}
+      busy={busy}
+      onClose={onClose}
+      onSubmit={submit}
+      footer={
+        <>
+          <Btn onClick={onClose} disabled={busy}>
+            Cancel
+          </Btn>
+          <Btn type="submit" tone="primary" busy={busy} disabled={Boolean(blocked)}>
+            <CheckCircle2 size={13} /> {confirm ? "Approve anyway" : "Approve"}
+          </Btn>
+        </>
+      }
+    >
+      {confirm && !blocked && <ModalAlert tone="warn">{confirm}</ModalAlert>}
+      {blocked && (
+        <ModalAlert tone="warn">
+          {blocked}
+          {gate?.deedMissing && (
+            <>
+              {" "}
+              <Link to={deedLink(brandId)} className="font-semibold underline">
+                Record the deed
+              </Link>
+            </>
+          )}
+        </ModalAlert>
+      )}
+      <FormField label="Note" hint="Optional — recorded in the history." aside={<Count value={note} max={REVIEW_TEXT_MAX} />}>
+        <textarea
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          rows={3}
+          maxLength={REVIEW_TEXT_MAX}
+          autoFocus
+          disabled={busy}
+          placeholder="e.g. Bank passbook manually verified over call"
+          className={`${inputClass} resize-none`}
+        />
+      </FormField>
+      {tried && actionError && <ModalAlert>{actionError}</ModalAlert>}
+    </V2Modal>
+  );
+}
+
+function RejectModal({ brandName, rejectBlocked, busy, actionError, onConfirm, onClose }) {
+  const [choice, setChoice] = useState(REJECTION_REASONS[0]);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const [tried, setTried] = useState(false);
+  const other = choice === "Other";
+  const reason = other ? note.trim() : note.trim() ? `${choice} — ${note.trim()}` : choice;
+  const tooLong = reason.length > REVIEW_TEXT_MAX;
+
+  const submit = async () => {
+    if (busy || rejectBlocked) return;
+    if (other && !note.trim()) return setError("Describe the reason so the vendor knows what to fix.");
+    if (tooLong) return setError(`The reason can be at most ${REVIEW_TEXT_MAX} characters.`);
+    setError("");
+    setTried(true);
+    if (await onConfirm(reason)) onClose();
+  };
+
+  return (
+    <V2Modal
+      icon={XCircle}
+      tint="red"
+      title="Reject brand"
+      subtitle={`The vendor sees this reason, fixes ${brandName} and submits again.`}
+      busy={busy}
+      onClose={onClose}
+      onSubmit={submit}
+      footer={
+        <>
+          <Btn onClick={onClose} disabled={busy}>
+            Cancel
+          </Btn>
+          <Btn type="submit" tone="danger" busy={busy} disabled={tooLong || Boolean(rejectBlocked)}>
+            <XCircle size={13} /> Reject
+          </Btn>
+        </>
+      }
+    >
+      {rejectBlocked && <ModalAlert tone="warn">{rejectBlocked}</ModalAlert>}
+      <FormField label="Reason" required>
+        <select value={choice} onChange={(e) => setChoice(e.target.value)} disabled={busy} className={inputClass}>
+          {REJECTION_REASONS.map((r) => (
+            <option key={r} value={r}>
+              {r}
+            </option>
+          ))}
+        </select>
+      </FormField>
+      <FormField
+        label={other ? "Describe the reason" : "Additional note"}
+        required={other}
+        hint={other ? "Tell the vendor exactly what to fix." : "Optional — details that help the vendor fix it."}
+        error={error || null}
+        aside={<span className={`text-[10.5px] tabular-nums ${tooLong ? "text-red-500" : "text-neutral-400"}`}>{reason.length}/{REVIEW_TEXT_MAX}</span>}
+      >
+        <textarea
+          value={note}
+          onChange={(e) => {
+            setNote(e.target.value);
+            if (error) setError("");
+          }}
+          rows={3}
+          disabled={busy}
+          placeholder="e.g. The FSSAI licence photo is blurred — upload a clear copy."
+          className={`${inputClass} resize-none ${error ? "ring-1 ring-red-400/60" : ""}`}
+        />
+      </FormField>
+      {tried && actionError && <ModalAlert>{actionError}</ModalAlert>}
+    </V2Modal>
+  );
+}
+
+function RevokeModal({ brandName, busy, actionError, onConfirm, onClose }) {
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState("");
+  const [tried, setTried] = useState(false);
+
+  const submit = async () => {
+    if (busy) return;
+    if (!reason.trim()) return setError("A reason is required — the vendor sees it.");
+    setError("");
+    setTried(true);
+    if (await onConfirm(reason.trim())) onClose();
+  };
+
+  return (
+    <V2Modal
+      icon={RotateCcw}
+      tint="amber"
+      title="Revoke approval"
+      subtitle={`${brandName} stops being live for customers.`}
+      busy={busy}
+      onClose={onClose}
+      onSubmit={submit}
+      footer={
+        <>
+          <Btn onClick={onClose} disabled={busy}>
+            Cancel
+          </Btn>
+          <Btn type="submit" tone="danger" busy={busy}>
+            <RotateCcw size={13} /> Revoke approval
+          </Btn>
+        </>
+      }
+    >
+      <ul className="m-0 list-none space-y-1.5 rounded-xl bg-neutral-50 px-3.5 py-3 text-[12.5px] text-neutral-600 ring-1 ring-neutral-200/70 dark:bg-neutral-950/50 dark:text-neutral-400 dark:ring-white/5">
+        <li>• Customers stop seeing the brand and its vouchers — no new claims.</li>
+        <li>• The vendor stays on the dashboard with a banner, can fix every detail and resubmit.</li>
+        <li>• Outlet staff keep working; paid claims and settlements carry on.</li>
+        <li>• The verified badge is removed.</li>
+      </ul>
+      <FormField label="Reason" required hint="Shown to the vendor." error={error || null} aside={<Count value={reason} max={REVIEW_TEXT_MAX} />}>
+        <textarea
+          value={reason}
+          onChange={(e) => {
+            setReason(e.target.value);
+            if (error) setError("");
+          }}
+          rows={3}
+          maxLength={REVIEW_TEXT_MAX}
+          autoFocus
+          disabled={busy}
+          placeholder="e.g. GST was cancelled after approval — upload fresh documents and resubmit."
+          className={`${inputClass} resize-none ${error ? "ring-1 ring-red-400/60" : ""}`}
+        />
+      </FormField>
+      {tried && actionError && <ModalAlert>{actionError}</ModalAlert>}
+    </V2Modal>
+  );
+}
+
 export default function VerificationDetails({
   verification,
   onBack,
@@ -220,16 +426,20 @@ export default function VerificationDetails({
   const accent = STATUS_ACCENTS[approval.key] || "from-neutral-500/20 via-neutral-500/0";
   const awaitingDecision = !statusQuery.isPending && (approval.key === "PENDING" || approval.key === "NOT_SUBMITTED");
 
+  // Edit — this page only reviews. Before submit: the onboarding wizard (any
+  // step up to the vendor's current one). After submit the wizard is locked,
+  // so: the brand page's "Onboarding & KYC" tab (legal, PAN / GST / bank,
+  // documents, billing, deed) — also the fallback if the status didn't load.
+  const ownerScreen = statusQuery.data?.currentScreen;
+  const inOnboarding = Boolean(ownerScreen) && !AFTER_SUBMIT.includes(ownerScreen);
+  const editLink = statusQuery.isPending
+    ? null
+    : inOnboarding
+      ? { to: `/brand/onboard/${brandId}`, label: "Continue onboarding", hint: "Open the onboarding wizard — every step up to the vendor's current one can be edited" }
+      : { to: `/brands/${brandId}?tab=${encodeURIComponent("Onboarding & KYC")}`, label: "Edit details", hint: "Brand page → Onboarding & KYC: legal details, PAN / GST / bank, documents, billing address, deed" };
+
   const [tab, setTab] = useState("overview");
-  const [approveNote, setApproveNote] = useState("");
-  const [showApproveBox, setShowApproveBox] = useState(false);
-  const [showRejectBox, setShowRejectBox] = useState(false);
-  const [rejectReasonChoice, setRejectReasonChoice] = useState(REJECTION_REASONS[0]);
-  const [rejectNote, setRejectNote] = useState("");
-  const [rejectError, setRejectError] = useState("");
-  const [revokeReason, setRevokeReason] = useState("");
-  const [showRevokeBox, setShowRevokeBox] = useState(false);
-  const [revokeError, setRevokeError] = useState("");
+  const [decision, setDecision] = useState(null); // open modal: "approve" | "reject" | "revoke"
 
   // The admin's decision is driven by the brand itself, not the system's
   // verdict (that's only advice — onboarding v2 guide §4). Approve / Reject
@@ -240,7 +450,6 @@ export default function VerificationDetails({
   const brandApproved = Boolean(verification.brand?.isApproved);
   const attemptClosed = verification.isRejected || verification.isRevoked;
   const canReview = !readOnly && !brandApproved;
-  const approveConfirm = gate?.approveConfirm || null;
   const canRevoke = !readOnly && brandApproved;
   const approveBlocked = gate?.approveBlocked || null;
   const rejectBlocked = gate?.rejectBlocked || null;
@@ -287,57 +496,6 @@ export default function VerificationDetails({
   // it as an error.
   const vouchersError =
     vouchersQuery.error && !isNotFoundMessage(vouchersQuery.error.message) ? vouchersQuery.error.message : "";
-
-  // Forms are cleared only after the request succeeds; on a failure (e.g. a
-  // 409 — the page then re-reads the latest state) the typed text stays.
-  const handleApproveSubmit = async (e) => {
-    e.preventDefault();
-    if (approveBlocked) return;
-    if (await onApprove(approveNote.trim())) {
-      setApproveNote("");
-      setShowApproveBox(false);
-    }
-  };
-
-  const finalRejectReason =
-    rejectReasonChoice === "Other"
-      ? rejectNote.trim()
-      : rejectNote.trim()
-      ? `${rejectReasonChoice} — ${rejectNote.trim()}`
-      : rejectReasonChoice;
-  const rejectTooLong = finalRejectReason.length > REVIEW_TEXT_MAX;
-
-  const handleRejectSubmit = async (e) => {
-    e.preventDefault();
-    if (rejectBlocked) return;
-    if (rejectReasonChoice === "Other" && !rejectNote.trim()) {
-      setRejectError("Describe the reason so the vendor knows what to fix.");
-      return;
-    }
-    if (rejectTooLong) {
-      setRejectError(`The reason can be at most ${REVIEW_TEXT_MAX} characters.`);
-      return;
-    }
-    if (await onReject(finalRejectReason)) {
-      setRejectReasonChoice(REJECTION_REASONS[0]);
-      setRejectNote("");
-      setShowRejectBox(false);
-      setRejectError("");
-    }
-  };
-
-  const handleRevokeSubmit = async (e) => {
-    e.preventDefault();
-    if (!revokeReason.trim()) {
-      setRevokeError("A reason is required so there's a record of why approval was revoked.");
-      return;
-    }
-    if (await onRevoke(revokeReason.trim())) {
-      setRevokeReason("");
-      setShowRevokeBox(false);
-      setRevokeError("");
-    }
-  };
 
   // Brand-card values — the verification record first, then GET /brands/get
   // (most onboarding brands have no verification record yet).
@@ -530,13 +688,14 @@ export default function VerificationDetails({
         </p>
       )}
 
-      {/* Approve / Reject — after submit; Approve also needs the deed and, on
-          a rejected / revoked attempt, an "approve anyway" confirmation. */}
-      {canReview && !showApproveBox && (
+      {/* Approve / Reject — after submit, each in a modal; Approve also needs
+          the deed and, on a rejected / revoked attempt, an "approve anyway"
+          confirmation. */}
+      {canReview && (
         <>
           <div className="flex gap-2.5">
             <button
-              onClick={() => setShowApproveBox(true)}
+              onClick={() => setDecision("approve")}
               disabled={anyBusy || Boolean(approveBlocked)}
               title={approveBlocked || "Approve"}
               className="flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-400 text-[13px] font-semibold text-neutral-950 transition-colors hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-60"
@@ -545,7 +704,7 @@ export default function VerificationDetails({
               Approve
             </button>
             <button
-              onClick={() => setShowRejectBox(true)}
+              onClick={() => setDecision("reject")}
               disabled={anyBusy || Boolean(rejectBlocked)}
               title={rejectBlocked || "Reject"}
               className="flex h-10 flex-1 items-center justify-center gap-2 rounded-xl border border-red-500/40 text-[13px] font-semibold text-red-600 transition-colors hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-60 dark:text-red-400"
@@ -560,8 +719,8 @@ export default function VerificationDetails({
               {gate?.deedMissing && (
                 <>
                   {" "}
-                  <Link to={`/brand/onboard/${brandId}`} className="font-semibold underline">
-                    Open onboarding
+                  <Link to={deedLink(brandId)} className="font-semibold underline">
+                    Record the deed
                   </Link>
                 </>
               )}
@@ -570,111 +729,17 @@ export default function VerificationDetails({
         </>
       )}
 
-      {canReview && showApproveBox && (
-        <form onSubmit={handleApproveSubmit} className="space-y-3">
-          {approveConfirm && (
-            <p className="flex items-start gap-2 rounded-xl bg-red-500/5 px-3.5 py-2.5 text-[12.5px] font-medium text-red-700 dark:text-red-300">
-              <AlertTriangle size={14} className="mt-0.5 shrink-0" />
-              {approveConfirm}
-            </p>
-          )}
-          <label className="mb-1.5 block text-[12px] font-medium text-emerald-600 dark:text-emerald-400">
-            Note <span className="text-neutral-500">(optional — recorded in the history)</span>
-          </label>
-          <textarea
-            value={approveNote}
-            onChange={(e) => setApproveNote(e.target.value)}
-            rows={3}
-            maxLength={REVIEW_TEXT_MAX}
-            placeholder="e.g. Bank passbook manually verified over call"
-            disabled={anyBusy}
-            className="w-full resize-none rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 text-[13px] text-neutral-800 placeholder:text-neutral-400 focus:border-emerald-400/60 focus:outline-none focus:ring-1 focus:ring-emerald-400/60 disabled:opacity-60 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-200 dark:placeholder:text-neutral-600"
-          />
-          <div className="flex gap-2.5">
-            <button
-              type="button"
-              onClick={() => {
-                setShowApproveBox(false);
-                setApproveNote("");
-              }}
-              disabled={anyBusy}
-              className="flex h-10 flex-1 items-center justify-center rounded-xl border border-neutral-200 text-[13px] font-medium text-neutral-700 transition-colors hover:bg-neutral-100 disabled:opacity-60 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={anyBusy || Boolean(approveBlocked)}
-              className="flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-400 text-[13px] font-semibold text-neutral-950 transition-colors hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {approveBusy ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
-              {approveConfirm ? "Approve anyway" : "Confirm"}
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* Revoke Approval — available on an approved verification,
-          backed by Case E: { action: "REVOKED", revokeReason }. */}
-      {canRevoke && !showRevokeBox && (
+      {/* Revoke Approval — available on an approved verification, in a
+          modal: { action: "REVOKED", revokeReason }. */}
+      {canRevoke && (
         <button
-          onClick={() => setShowRevokeBox(true)}
+          onClick={() => setDecision("revoke")}
           disabled={anyBusy}
           className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-orange-400/40 text-[13px] font-semibold text-orange-600 transition-colors hover:bg-orange-400/10 disabled:cursor-not-allowed disabled:opacity-60 dark:text-orange-400"
         >
           {revokeBusy ? <Loader2 size={15} className="animate-spin" /> : <RotateCcw size={15} />}
           Revoke Approval
         </button>
-      )}
-
-      {canRevoke && showRevokeBox && (
-        <form onSubmit={handleRevokeSubmit} className="space-y-3">
-          <label className="mb-1.5 block text-[12px] font-medium text-orange-600 dark:text-orange-400">
-            Reason for revoking approval <span className="text-neutral-500">(required)</span>
-          </label>
-          <textarea
-            value={revokeReason}
-            onChange={(e) => {
-              setRevokeReason(e.target.value);
-              if (revokeError) setRevokeError("");
-            }}
-            rows={3}
-            maxLength={REVIEW_TEXT_MAX}
-            placeholder="e.g. GST was cancelled by the department after approval. Brand suspended pending fresh documents."
-            disabled={anyBusy}
-            className={`w-full resize-none rounded-xl border bg-neutral-50 px-3.5 py-2.5 text-[13px] text-neutral-800 placeholder:text-neutral-400 focus:outline-none focus:ring-1 disabled:opacity-60 dark:bg-neutral-950 dark:text-neutral-200 dark:placeholder:text-neutral-600 ${
-              revokeError
-                ? "border-red-500/60 focus:border-red-500/60 focus:ring-red-500/60"
-                : "border-neutral-200 focus:border-orange-400/60 focus:ring-orange-400/60 dark:border-neutral-800"
-            }`}
-          />
-          {revokeError && (
-            <p className="flex items-center gap-1 text-[11.5px] text-red-600 dark:text-red-400">
-              <AlertTriangle size={11} /> {revokeError}
-            </p>
-          )}
-          <div className="flex gap-2.5">
-            <button
-              type="button"
-              onClick={() => {
-                setShowRevokeBox(false);
-                setRevokeError("");
-              }}
-              disabled={anyBusy}
-              className="flex h-10 flex-1 items-center justify-center rounded-xl border border-neutral-200 text-[13px] font-medium text-neutral-700 transition-colors hover:bg-neutral-100 disabled:opacity-60 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-800"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={anyBusy}
-              className="flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-orange-400 text-[13px] font-semibold text-neutral-950 transition-colors hover:bg-orange-300 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {revokeBusy ? <Loader2 size={15} className="animate-spin" /> : <RotateCcw size={15} />}
-              Confirm Revoke
-            </button>
-          </div>
-        </form>
       )}
 
       {/* Reviewed ("seen") flag — always sent as an explicit boolean
@@ -852,15 +917,29 @@ export default function VerificationDetails({
             </div>
           </div>
 
-          {/* The system's score, as sent — advice only, no colours / thresholds. */}
-          {verification.attemptNumber > 0 && (
-            <div className="shrink-0 rounded-2xl bg-white/70 px-4 py-3 ring-1 ring-neutral-200/60 dark:bg-neutral-950/50 dark:ring-white/5">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">System check · advice only</p>
-              <p className="mt-1 text-[18px] font-bold leading-none tabular-nums text-neutral-900 dark:text-neutral-50">
-                {adviceScore ?? "—"}
-                <span className="ml-0.5 text-[11px] font-medium text-neutral-500">/100</span>
-              </p>
-              {systemVerdictText && <p className="mt-1 text-[11.5px] text-neutral-500">The system {systemVerdictText}.</p>}
+          {(verification.attemptNumber > 0 || editLink) && (
+            <div className="flex shrink-0 flex-wrap items-center gap-3 lg:flex-col lg:items-end">
+              {/* The system's score, as sent — advice only, no colours / thresholds. */}
+              {verification.attemptNumber > 0 && (
+                <div className="rounded-2xl bg-white/70 px-4 py-3 ring-1 ring-neutral-200/60 dark:bg-neutral-950/50 dark:ring-white/5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">System check · advice only</p>
+                  <p className="mt-1 text-[18px] font-bold leading-none tabular-nums text-neutral-900 dark:text-neutral-50">
+                    {adviceScore ?? "—"}
+                    <span className="ml-0.5 text-[11px] font-medium text-neutral-500">/100</span>
+                  </p>
+                  {systemVerdictText && <p className="mt-1 text-[11.5px] text-neutral-500">The system {systemVerdictText}.</p>}
+                </div>
+              )}
+              {editLink && (
+                <Link
+                  to={editLink.to}
+                  title={editLink.hint}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-neutral-200 bg-white px-3.5 text-[12.5px] font-semibold text-neutral-800 transition-colors hover:border-emerald-400/60 hover:text-emerald-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:text-emerald-400"
+                >
+                  <Pencil size={13} />
+                  {editLink.label}
+                </Link>
+              )}
             </div>
           )}
         </div>
@@ -887,107 +966,29 @@ export default function VerificationDetails({
         </aside>
       </div>
 
-      {showRejectBox && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-[0_1px_3px_rgba(15,23,42,0.06)] dark:bg-neutral-900 dark:shadow-black/20">
-            <div className="mb-4 flex items-start justify-between">
-              <div>
-                <h2 className="text-[16px] font-semibold text-neutral-900 dark:text-neutral-50">Reject Verification</h2>
-                <p className="mt-1 text-[12.5px] text-neutral-500">
-                  Tell the vendor why <span className="text-neutral-700 dark:text-neutral-300">{brand.brandName}</span> is being
-                  rejected. This reason is shown to them.
-                </p>
-              </div>
-              <button
-                onClick={() => {
-                  setShowRejectBox(false);
-                  setRejectError("");
-                }}
-                aria-label="Close"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-neutral-200 text-neutral-500 transition-colors hover:border-neutral-300 hover:text-neutral-800 dark:border-neutral-800 dark:text-neutral-400 dark:hover:border-neutral-700 dark:hover:text-neutral-200"
-              >
-                <X size={15} />
-              </button>
-            </div>
-
-            <form onSubmit={handleRejectSubmit} className="space-y-3">
-              <div>
-                <label className="mb-1.5 block text-[12px] font-medium text-neutral-500 dark:text-neutral-400">Reason</label>
-                <select
-                  value={rejectReasonChoice}
-                  onChange={(e) => setRejectReasonChoice(e.target.value)}
-                  disabled={anyBusy}
-                  className="w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 text-[13px] text-neutral-800 focus:border-red-400/60 focus:outline-none focus:ring-1 focus:ring-red-400/60 disabled:opacity-60 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-200"
-                >
-                  {REJECTION_REASONS.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-[12px] font-medium text-neutral-500 dark:text-neutral-400">
-                  {rejectReasonChoice === "Other" ? "Describe the reason" : "Additional note (optional)"}
-                  {rejectReasonChoice === "Other" && <span className="ml-0.5 text-red-600 dark:text-red-400">*</span>}
-                </label>
-                <textarea
-                  value={rejectNote}
-                  onChange={(e) => {
-                    setRejectNote(e.target.value);
-                    if (rejectError) setRejectError("");
-                  }}
-                  rows={3}
-                  placeholder="Add specific details to help the vendor fix the issue..."
-                  disabled={anyBusy}
-                  className={`w-full resize-none rounded-xl border bg-neutral-50 px-3.5 py-2.5 text-[13px] text-neutral-800 placeholder:text-neutral-400 focus:outline-none focus:ring-1 disabled:opacity-60 dark:bg-neutral-950 dark:text-neutral-200 dark:placeholder:text-neutral-600 ${
-                    rejectError
-                      ? "border-red-500/60 focus:border-red-500/60 focus:ring-red-500/60"
-                      : "border-neutral-200 focus:border-red-400/60 focus:ring-red-400/60 dark:border-neutral-800"
-                  }`}
-                />
-                <p className={`mt-1 text-right text-[11px] ${rejectTooLong ? "text-red-600 dark:text-red-400" : "text-neutral-400"}`}>
-                  {finalRejectReason.length}/{REVIEW_TEXT_MAX}
-                </p>
-                {rejectError && (
-                  <p className="mt-1.5 flex items-center gap-1 text-[11.5px] text-red-600 dark:text-red-400">
-                    <AlertTriangle size={11} /> {rejectError}
-                  </p>
-                )}
-                {/* The page banner sits behind this overlay — repeat a failed
-                    request's error here (the reason stays as typed). */}
-                {actionError && (
-                  <p className="mt-1.5 flex items-start gap-1 text-[11.5px] text-red-600 dark:text-red-400">
-                    <AlertTriangle size={11} className="mt-0.5 shrink-0" /> {actionError}
-                  </p>
-                )}
-              </div>
-
-              <div className="flex items-center justify-end gap-2 border-t border-neutral-200 pt-4 dark:border-neutral-800">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowRejectBox(false);
-                    setRejectError("");
-                  }}
-                  disabled={anyBusy}
-                  className="rounded-xl border border-neutral-200 px-4 py-2 text-[13px] font-medium text-neutral-500 transition-colors hover:border-neutral-300 hover:text-neutral-800 disabled:opacity-60 dark:border-neutral-800 dark:text-neutral-400 dark:hover:border-neutral-700 dark:hover:text-neutral-200"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={anyBusy || rejectTooLong || Boolean(rejectBlocked)}
-                  className="flex items-center gap-1.5 rounded-xl border border-red-500/50 bg-white px-4 py-2 text-[13px] font-semibold text-red-600 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-red-500/40 dark:bg-neutral-900 dark:text-red-400 dark:hover:bg-red-500/10"
-                >
-                  {rejectBusy && <Loader2 size={13} className="animate-spin" />}
-                  Confirm Reject
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {decision === "approve" && canReview && (
+        <ApproveModal
+          brandId={brandId}
+          brandName={brand.brandName}
+          gate={gate}
+          busy={anyBusy}
+          actionError={actionError}
+          onConfirm={onApprove}
+          onClose={() => setDecision(null)}
+        />
+      )}
+      {decision === "reject" && canReview && (
+        <RejectModal
+          brandName={brand.brandName}
+          rejectBlocked={rejectBlocked}
+          busy={anyBusy}
+          actionError={actionError}
+          onConfirm={onReject}
+          onClose={() => setDecision(null)}
+        />
+      )}
+      {decision === "revoke" && canRevoke && (
+        <RevokeModal brandName={brand.brandName} busy={anyBusy} actionError={actionError} onConfirm={onRevoke} onClose={() => setDecision(null)} />
       )}
     </div>
   );

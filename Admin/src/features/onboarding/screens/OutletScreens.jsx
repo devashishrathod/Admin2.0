@@ -14,6 +14,8 @@ import {
 } from "../services/onboardingApi";
 import { INDIAN_STATES, WEEK_DAYS, WHATSAPP_RE, PIN_RE, errorText } from "../onboardingFlow";
 import { verifyOutletOtp, resendOutletOtp, updateOutletWhatsapp } from "../../brand/services/BrandApi";
+import { addressFromPlace } from "../services/googleMaps";
+import OutletPlaceSearch from "./OutletPlaceSearch";
 
 /* ---- OUTLET_DETAILS ------------------------------------------------
  * Every outlet is one card with three steps, in the server's order:
@@ -304,11 +306,31 @@ function CodeVerify({ brandId, outlet, onVerified, onNumberChanged, onRemoved })
 
 /* ---- step 2 · address ----------------------------------------------- */
 // `initial` = the saved address (this visit's save, or the fetched location).
+// The Google search (as in the vendor panel) fills the fields; they stay
+// editable, and without a Maps key they are filled by hand.
 function AddressForm({ outlet, initial, onSaved, onCancel }) {
   const [a, setA] = useState(() => initial || EMPTY_ADDR);
+  const [place, setPlace] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const set = (k) => (e) => setA((x) => ({ ...x, [k]: e.target.value }));
+  const pickPlace = (picked) => {
+    const p = addressFromPlace(picked);
+    setPlace(picked);
+    setA((x) => ({
+      ...x,
+      addressLine1: p.addressLine1 || x.addressLine1,
+      addressLine2: p.addressLine2,
+      city: p.city || x.city,
+      state: stateOption(p.state) || x.state,
+      zipcode: /^\d{6}$/.test(p.zipcode) ? p.zipcode : "",
+      coords: typeof p.lat === "number" && typeof p.lng === "number" ? `${+p.lat.toFixed(6)}, ${+p.lng.toFixed(6)}` : x.coords,
+    }));
+  };
+  const clearPlace = () => {
+    setPlace(null);
+    setA(initial || EMPTY_ADDR);
+  };
   const coords = parseCoords(a.coords);
   const ok = a.addressLine1.trim() && a.city.trim() && a.state && PIN_RE.test(a.zipcode) && coords;
   // A saved address is edited in place (a second create would add another).
@@ -340,8 +362,18 @@ function AddressForm({ outlet, initial, onSaved, onCancel }) {
   return (
     <div className="grid gap-4 rounded-xl border border-neutral-200 bg-neutral-50 p-4 sm:grid-cols-2 dark:border-neutral-800 dark:bg-neutral-950">
       <div className="sm:col-span-2">
+        <OutletPlaceSearch selectedPlace={place} onPick={pickPlace} onClear={clearPlace} />
+      </div>
+      <div className="flex items-center gap-3 sm:col-span-2">
+        <span className="h-px flex-1 bg-neutral-200 dark:bg-neutral-800" />
+        <span className="text-[11.5px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+          {place ? "Address from Google — check it" : "Address"}
+        </span>
+        <span className="h-px flex-1 bg-neutral-200 dark:bg-neutral-800" />
+      </div>
+      <div className="sm:col-span-2">
         <Field label="Shop / building and street">
-          <input className={inputCls} value={a.addressLine1} onChange={set("addressLine1")} placeholder="e.g. Shop 4, Scheme 54" autoFocus />
+          <input className={inputCls} value={a.addressLine1} onChange={set("addressLine1")} placeholder="e.g. Shop 4, Scheme 54" />
         </Field>
       </div>
       <Field label="Area" optional><input className={inputCls} value={a.addressLine2} onChange={set("addressLine2")} placeholder="e.g. Vijay Nagar" /></Field>
@@ -358,7 +390,7 @@ function AddressForm({ outlet, initial, onSaved, onCancel }) {
       </Field>
       <Field
         label="Map location"
-        hint="Google Maps → right-click the outlet → click the numbers to copy → paste here"
+        hint={place ? "Filled from the Google result" : "Filled by the search above — or Google Maps → right-click the outlet → copy the numbers → paste here"}
         error={a.coords && !coords ? "Paste it as latitude, longitude, e.g. 19.0596, 72.8295" : ""}
       >
         <input className={inputCls} value={a.coords} onChange={set("coords")} placeholder="19.0596, 72.8295" />
@@ -420,25 +452,46 @@ function HoursForm({ outlet, onSaved, onCancel }) {
 
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
-      <div className="flex flex-col divide-y divide-neutral-100 dark:divide-neutral-800">
-        {WEEK_DAYS.map((d) => (
-          <div key={d} className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-2 py-1.5">
-            <label className="flex w-32 items-center gap-2.5 text-[14px] font-medium capitalize">
-              <input type="checkbox" checked={days[d].isOpen} onChange={(e) => setDay(d, { isOpen: e.target.checked })} className="h-4 w-4 accent-emerald-700" />
-              {d}
-            </label>
-            {days[d].isOpen ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <input type="time" className={`${inputCls} h-10 w-32`} value={days[d].start} onChange={(e) => setDay(d, { start: e.target.value })} aria-label={`${d} opens`} />
-                <span className="text-[13px] text-neutral-500">to</span>
-                <input type="time" className={`${inputCls} h-10 w-32`} value={days[d].end} onChange={(e) => setDay(d, { end: e.target.value })} aria-label={`${d} closes`} />
-                {!(days[d].start < days[d].end) && <span className="text-[12.5px] text-red-600 dark:text-red-400">Closing must be after opening</span>}
-              </div>
-            ) : (
-              <span className="text-[13px] text-neutral-500 dark:text-neutral-400">Closed</span>
-            )}
-          </div>
-        ))}
+      {/* A grid: Day · Opens · Closes (on small screens the day spans the row and the two times sit under it). */}
+      <div className="max-w-2xl overflow-hidden rounded-lg border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
+        <div className="hidden grid-cols-[9rem_1fr_1fr] gap-3 border-b border-neutral-200 bg-neutral-50 px-3 py-2 text-[11.5px] font-semibold uppercase tracking-wider text-neutral-500 sm:grid dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400">
+          <span>Day</span>
+          <span>Opens</span>
+          <span>Closes</span>
+        </div>
+        {WEEK_DAYS.map((d) => {
+          const open = days[d].isOpen;
+          const bad = open && !(days[d].start < days[d].end);
+          return (
+            <div
+              key={d}
+              className={`grid grid-cols-2 items-center gap-x-3 gap-y-2 border-b border-neutral-100 px-3 py-2 last:border-b-0 sm:grid-cols-[9rem_1fr_1fr] dark:border-neutral-800 ${
+                open ? "" : "bg-neutral-50/70 dark:bg-neutral-950/40"
+              }`}
+            >
+              <label className="col-span-2 flex cursor-pointer items-center gap-2.5 text-[14px] font-medium capitalize text-neutral-800 sm:col-span-1 dark:text-neutral-200">
+                <input type="checkbox" checked={open} onChange={(e) => setDay(d, { isOpen: e.target.checked })} className="h-4 w-4 accent-emerald-700" />
+                {d}
+              </label>
+              {open ? (
+                <>
+                  <input type="time" className={`${inputCls} h-9`} value={days[d].start} onChange={(e) => setDay(d, { start: e.target.value })} aria-label={`${d} opens`} />
+                  <input
+                    type="time"
+                    className={`${inputCls} h-9 ${bad ? "border-red-400 dark:border-red-500/60" : ""}`}
+                    value={days[d].end}
+                    onChange={(e) => setDay(d, { end: e.target.value })}
+                    aria-label={`${d} closes`}
+                    aria-invalid={bad || undefined}
+                  />
+                  {bad && <span className="col-span-2 text-[12px] text-red-600 sm:col-start-2 dark:text-red-400">Closing must be after opening</span>}
+                </>
+              ) : (
+                <span className="col-span-2 text-[13px] text-neutral-400 dark:text-neutral-500">Closed</span>
+              )}
+            </div>
+          );
+        })}
       </div>
       {firstOpen && (
         <div className="-ml-2.5">

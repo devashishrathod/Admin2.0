@@ -4,10 +4,11 @@ import { Chip } from "./shared";
 import { approvalState } from "./util";
 
 /* -------------------------------------------------------------------------
- * Brand detail header, onboarding v2 line (admin guide §4 item 1): legal
- * name, kycPath, the OWNER's current screen, editMode, progress, approval
- * state, verified badge and profile strength — all as the server sent them
- * (GET /brands/onboarding/status + GET /brands/get).
+ * Brand detail header, onboarding v2 line (admin guide §4 item 1): kycPath,
+ * the OWNER's current screen, editMode, progress, approval state, verified
+ * badge and profile strength — all as the server sent them
+ * (GET /brands/onboarding/status + GET /brands/get). The legal name is left
+ * out of the header (owner's call, 2026-11-25); the Brand Info tab has it.
  * ---------------------------------------------------------------------- */
 
 const EDIT_MODE = {
@@ -29,11 +30,6 @@ export default function BrandV2HeaderChips({ brand }) {
 
   return (
     <div className="mt-2 flex flex-col gap-1.5">
-      {raw?.legalBusinessName && (
-        <p className="truncate text-[12px] text-neutral-500">
-          Legal name: <span className="font-medium capitalize text-neutral-700 dark:text-neutral-300">{raw.legalBusinessName}</span>
-        </p>
-      )}
       <div className="flex flex-wrap items-center gap-1.5">
         <Chip tone={approval.tone} title="Admin decision (status.verification)">{approval.label}</Chip>
         {status?.kycPath && <KycPathChip kycPath={status.kycPath} />}

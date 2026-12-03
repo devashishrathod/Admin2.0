@@ -71,8 +71,8 @@ function ApproveNoteModal({ brand, busy, error, onClose, onConfirm }) {
             {gate.deedMissing && (
               <>
                 {" "}
-                <Link to={`/brand/onboard/${brand.id}`} className="font-semibold underline">
-                  Open onboarding
+                <Link to={`/brands/${brand.id}?tab=${encodeURIComponent("Onboarding & KYC")}`} className="font-semibold underline">
+                  Record the deed
                 </Link>
               </>
             )}

@@ -50,7 +50,7 @@ export function useReviewGate(brand, verification, { enabled = true } = {}) {
   if (!approveBlocked) {
     if (statusQuery.isPending) approveBlocked = "Checking the partnership deed…";
     else if (statusQuery.isError) approveBlocked = "Couldn't check the partnership deed — refresh and try again.";
-    else if (deedMissing) approveBlocked = "The partnership deed isn't accepted yet. Record the vendor's signed deed in the onboarding wizard, or ask the vendor to accept it.";
+    else if (deedMissing) approveBlocked = "The partnership deed isn't accepted yet. Record the vendor's signed deed on the brand page (Onboarding & KYC → Partnership deed), or ask the vendor to accept it.";
   }
   return { approveBlocked, rejectBlocked: row.rejectBlocked, approveConfirm: row.approveConfirm, deedMissing };
 }

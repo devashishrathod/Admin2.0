@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { useQuery, useInfiniteQuery } from "@tanstack/react-query";
 import { History, RefreshCw, Loader2, AlertTriangle, CheckCircle2, X, Layers, ChevronDown, Receipt, ShieldCheck } from "lucide-react";
 import { CollapsibleSectionCard, EmptyState, Field, inputClass } from "./BrandShared";
@@ -73,7 +74,9 @@ export function Notice({ tone, children }) {
 
 export function Modal({ title, subtitle, onClose, children }) {
   useBackLayer(true, onClose); // browser Back closes the modal first
-  return (
+  // Portal to <body>: most callers sit inside glass cards (backdrop-filter),
+  // which would make `fixed` relative to the card instead of the screen.
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" onClick={onClose}>
       <div onClick={(e) => e.stopPropagation()} className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl dark:bg-neutral-900">
         <div className="mb-4 flex items-start justify-between gap-3">
@@ -87,7 +90,8 @@ export function Modal({ title, subtitle, onClose, children }) {
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 

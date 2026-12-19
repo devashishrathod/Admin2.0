@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
-import { Upload, CheckCircle2, Check, Lock } from "lucide-react";
-import { ScreenShell, StepFooter, PrimaryButton, Field, RadioCard, Note, Section, StatusBadge, FileDrop, inputCls } from "../ui";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
+import { CheckCircle2, Check, Lock, ExternalLink, Info } from "lucide-react";
+import { ScreenShell, StepFooter, PrimaryButton, SecondaryButton, Field, RadioCard, Note, Section, StatusBadge, KeyValue, FileDrop, tileCls, inputCls } from "../ui";
 import { useStepAction } from "../useStepAction";
 import { recordOfflineDeed, saveBillingAddress, grantPlan } from "../services/onboardingApi";
 import { useBillingAddress } from "../queries/onboardingQueries";
@@ -11,6 +12,10 @@ import {
   GRANT_RULES,
   DEED_NOTE,
   DOCUMENT_RULES,
+  PARTNER_AGREEMENT_URL,
+  TERMS_URL,
+  PARTNER_SUPPORT_EMAIL,
+  PARTNER_TERMS,
   errorText,
 } from "../onboardingFlow";
 import { usePlans } from "../../plan/queries/planQueries";
@@ -19,111 +24,251 @@ import Loader from "../../../components/common/Loader";
 const payload = (res) => res?.data ?? res ?? {};
 
 /* ---- PARTNERSHIP_DEED --------------------------------------------- */
-// The deed text lives only in the vendor panel (Q6, D57). The admin can't
-// accept online for the vendor (accept-partnership is the vendor's); they
-// only RECORD the offline signed deed — PUT /brands/admin/:brandId/deed with
-// the signed copy as proof + a note (#25g). On PARTNERSHIP_DEED that moves
-// the screen; on a later screen it only replaces the admin's own record /
-// proof. A deed the VENDOR accepted is never replaced (D102 → 409
-// DEED_ALREADY_ACCEPTED). status.deed.requiresDeedConfirmation then asks
-// the vendor to confirm on their next login.
-function DeedRecord({ deed }) {
+// The left column is a read-only copy of what the vendor panel shows on
+// this screen (document link + terms summary, VenderPanel DeedContent), so
+// the admin sees the same terms the vendor agrees to. The admin can't
+// accept online for the vendor (accept-partnership is the vendor's). The
+// right column shows status.deed: who accepted it and how, or "waiting".
+const LINK_CLS = "font-semibold text-emerald-700 hover:text-emerald-800 hover:underline dark:text-emerald-400 dark:hover:text-emerald-300";
+const LABEL_CLS = "m-0 text-[11.5px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400";
+
+function DeedDocument() {
   return (
-    <Note tone="ok">
-      Accepted by {String(deed.acceptedByType || "unknown").toLowerCase()} ({String(deed.mode || "not recorded").toLowerCase()})
-      {deed.isLegacy ? " · legacy record" : deed.acceptedAt ? ` on ${new Date(deed.acceptedAt).toLocaleDateString("en-IN")}` : ""}
-      {deed.version && !deed.isLegacy ? ` · ${deed.version}` : ""}
-      {deed.proofUrl ? (
-        <>
-          {" · "}
-          <a href={deed.proofUrl} target="_blank" rel="noreferrer" className="font-semibold underline">signed copy</a>
-        </>
-      ) : null}
-      {deed.note ? <span className="mt-1 block text-[13px] opacity-90">Note: {deed.note}</span> : null}
-    </Note>
+    <div className="flex flex-col gap-3">
+      <div className={`${tileCls} flex flex-col gap-2 p-4`}>
+        <p className={LABEL_CLS}>Partnership deed document</p>
+        <p className="m-0 text-[13px] leading-relaxed text-neutral-600 dark:text-neutral-400">
+          The same agreement the vendor reviews and accepts in the vendor panel.
+        </p>
+        <a href={PARTNER_AGREEMENT_URL} target="_blank" rel="noopener noreferrer" className={`inline-flex items-center gap-1.5 self-start text-[13.5px] ${LINK_CLS}`}>
+          <ExternalLink size={14} aria-hidden="true" />
+          Open Trydood Partner Agreement
+        </a>
+      </div>
+
+      <div className={`${tileCls} flex flex-col gap-3.5 p-4`}>
+        <p className={LABEL_CLS}>Terms &amp; conditions summary</p>
+        <ol className="m-0 flex list-none flex-col gap-3 p-0">
+          {PARTNER_TERMS.map((term, i) => (
+            <li key={term.title} className="flex gap-3">
+              <span className="mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-[11px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-600/15 dark:bg-emerald-400/10 dark:text-emerald-300">
+                {i + 1}
+              </span>
+              <div className="min-w-0">
+                <p className="m-0 text-[13px] font-semibold text-neutral-800 dark:text-neutral-200">{term.title}</p>
+                <p className="m-0 mt-0.5 text-[12.5px] leading-relaxed text-neutral-500 dark:text-neutral-400">{term.body}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+        <p className="m-0 flex items-start gap-1.5 border-t border-neutral-100 pt-3 text-[12.5px] leading-relaxed text-neutral-500 dark:border-white/5 dark:text-neutral-400">
+          <Info size={14} className="mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+          <span>
+            Full legal text: the partner agreement above and the{" "}
+            <a href={TERMS_URL} target="_blank" rel="noopener noreferrer" className={LINK_CLS}>Terms &amp; Conditions</a>. Queries:{" "}
+            <a href={`mailto:${PARTNER_SUPPORT_EMAIL}`} className={LINK_CLS}>{PARTNER_SUPPORT_EMAIL}</a>
+          </span>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** "I have read and agree" — as on the vendor panel's deed screen. Ticked and locked once the deed is accepted. */
+function DeedAgreeCheckbox({ checked, disabled, onChange }) {
+  return (
+    <label
+      className={`flex items-start gap-3 rounded-xl p-4 transition ${
+        disabled
+          ? "cursor-not-allowed bg-emerald-50/70 dark:bg-emerald-400/10"
+          : `cursor-pointer hover:bg-emerald-50/40 dark:hover:bg-emerald-400/5 ${checked ? "bg-emerald-50/70 dark:bg-emerald-400/10" : "bg-neutral-50 dark:bg-neutral-950/40"}`
+      }`}
+    >
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.checked)}
+        className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-emerald-700 disabled:cursor-not-allowed"
+      />
+      <span className="text-[13px] leading-snug text-neutral-700 dark:text-neutral-300">
+        I have read and agree to the{" "}
+        <a href={PARTNER_AGREEMENT_URL} target="_blank" rel="noopener noreferrer" className={LINK_CLS}>Trydood Partner Agreement</a>{" "}
+        and all associated{" "}
+        <a href={TERMS_URL} target="_blank" rel="noopener noreferrer" className={LINK_CLS}>terms and conditions</a>.
+      </span>
+    </label>
+  );
+}
+
+const pretty = (v) => (v ? String(v).charAt(0) + String(v).slice(1).toLowerCase().replace(/_/g, " ") : "");
+
+function DeedRecord({ deed, vendorAccepted }) {
+  return (
+    <Section
+      title="Deed accepted"
+      description={vendorAccepted ? "The vendor accepted it in the vendor panel." : "Recorded offline by an admin."}
+      badge={<StatusBadge tone="ok" icon={CheckCircle2}>Accepted</StatusBadge>}
+    >
+      <div className="grid gap-4 border-t border-neutral-100 pt-4 sm:grid-cols-2 dark:border-white/5">
+        <KeyValue label="Accepted by" value={pretty(deed.acceptedByType)} fallback="Unknown" />
+        <KeyValue label="Mode" value={pretty(deed.mode)} fallback="Not recorded" />
+        <KeyValue
+          label="Accepted on"
+          value={deed.isLegacy ? "Legacy record" : deed.acceptedAt ? new Date(deed.acceptedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : ""}
+        />
+        <KeyValue label="Deed version" value={deed.isLegacy ? "" : deed.version} />
+        {deed.proofUrl && (
+          <KeyValue
+            label="Signed copy"
+            value={
+              <a href={deed.proofUrl} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1 ${LINK_CLS}`}>
+                Open <ExternalLink size={13} aria-hidden="true" />
+              </a>
+            }
+          />
+        )}
+        {deed.note && (
+          <div className="sm:col-span-2">
+            <KeyValue label="Note" value={deed.note} />
+          </div>
+        )}
+      </div>
+    </Section>
+  );
+}
+
+// "Accept & continue" for the vendor. The admin can't use the vendor's
+// accept-partnership (isVendor only), so this is the offline record —
+// PUT /brands/admin/:brandId/deed (#25g), which needs the signed copy + a
+// note (422 DEED_PROOF_REQUIRED without). Those are asked in a popup on
+// click, so the screen itself stays like the vendor's.
+function DeedAcceptDialog({ busy, error, onCancel, onSubmit }) {
+  const [file, setFile] = useState(null);
+  const [note, setNote] = useState("");
+  const fileError =
+    file && file.size > DOCUMENT_RULES.maxSizeBytes ? "Max 5 MB." : file && !DOCUMENT_RULES.types.test(file.type) ? "PDF, JPG or PNG only." : "";
+  const noteLen = note.trim().length;
+  const noteOk = noteLen >= DEED_NOTE.min && noteLen <= DEED_NOTE.max;
+  const ready = file && !fileError && noteOk;
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === "Escape" && !busy) onCancel();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [busy, onCancel]);
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-neutral-950/40 p-4 backdrop-blur-sm"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !busy) onCancel();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="deed-accept-title"
+        className="flex max-h-[calc(100vh-2rem)] w-full max-w-[480px] flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-2xl dark:border-white/10 dark:bg-neutral-900"
+      >
+        <header className="flex flex-col gap-1 border-b border-neutral-200/70 px-5 py-4 dark:border-white/5">
+          <h2 id="deed-accept-title" className="m-0 text-[16px] font-semibold text-neutral-900 dark:text-neutral-50">Accept the deed for the vendor</h2>
+          <p className="m-0 text-[13px] leading-relaxed text-neutral-500 dark:text-neutral-400">
+            Attach the copy the vendor signed and a short note. It's saved as an offline acceptance, and the vendor confirms it on their next login.
+          </p>
+        </header>
+        <div className="flex flex-col gap-4 overflow-y-auto px-5 py-4">
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[13px] font-medium text-neutral-700 dark:text-neutral-300">Signed deed copy</span>
+            <FileDrop file={file} onPick={setFile} accept={DOCUMENT_RULES.accept} label="Choose the signed copy" hint="PDF or a clear photo · max 5 MB" disabled={busy} />
+            {fileError && <span className="text-[12px] font-medium text-red-600 dark:text-red-400">{fileError}</span>}
+          </div>
+          <Field label="Note" hint="Who signed it, and where the original is kept" error={note && !noteOk ? `${DEED_NOTE.min}–${DEED_NOTE.max} characters` : ""}>
+            <textarea
+              className={`${inputCls} h-20 py-2`}
+              value={note}
+              maxLength={DEED_NOTE.max}
+              disabled={busy}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="e.g. Signed by the owner at the Pune office, original filed"
+            />
+          </Field>
+          {error && <Note tone="error">{error}</Note>}
+        </div>
+        <footer className="flex items-center justify-end gap-2 border-t border-neutral-200/70 px-5 py-3 dark:border-white/5">
+          <SecondaryButton disabled={busy} onClick={onCancel}>Cancel</SecondaryButton>
+          <PrimaryButton busy={busy} disabled={!ready} onClick={() => onSubmit({ file, note: note.trim() })}>
+            {!busy && <Check size={15} />}
+            {busy ? "Processing…" : "Accept & continue"}
+          </PrimaryButton>
+        </footer>
+      </div>
+    </div>,
+    document.body
   );
 }
 
 export function DeedScreen({ brandId, status, eyebrow, onAdvance, onBack }) {
   const deed = status.deed;
   const accepted = Boolean(deed?.accepted);
-  // Only an admin's own offline record may be replaced (D102).
   const vendorAccepted = accepted && deed?.acceptedByType !== "ADMIN";
-  const [file, setFile] = useState(null);
-  const [note, setNote] = useState("");
-  const { run, busy, error } = useStepAction(onAdvance);
-  const fileError =
-    file && file.size > DOCUMENT_RULES.maxSizeBytes ? "Max 5 MB." : file && !DOCUMENT_RULES.types.test(file.type) ? "PDF, JPG or PNG only." : "";
-  const noteLen = note.trim().length;
-  const noteOk = noteLen >= DEED_NOTE.min && noteLen <= DEED_NOTE.max;
-  const ready = !vendorAccepted && file && !fileError && noteOk;
-  const save = () =>
-    run("save", async () => {
-      const res = await recordOfflineDeed(brandId, { file, note: note.trim() });
-      setFile(null);
-      setNote("");
-      return res;
-    });
+  const [agreed, setAgreed] = useState(accepted);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const { run, busy, error, setError } = useStepAction(onAdvance);
+  const openDialog = () => {
+    setError("");
+    setDialogOpen(true);
+  };
+  const closeDialog = useCallback(() => setDialogOpen(false), []);
+  const accept = async (proof) => {
+    const res = await run("accept", () => recordOfflineDeed(brandId, proof));
+    if (res) setDialogOpen(false);
+  };
+  const deedBlock = (
+    <div className="flex flex-col gap-3">
+      <DeedDocument />
+      <DeedAgreeCheckbox checked={accepted || agreed} disabled={accepted} onChange={setAgreed} />
+    </div>
+  );
 
   return (
     <ScreenShell
       eyebrow={eyebrow}
       title="Partnership deed"
       intro={
-        vendorAccepted
-          ? "The vendor accepted the deed themselves. It can't be replaced."
-          : accepted
-            ? "An offline deed is already recorded. You can replace the signed copy and note."
-            : "Record the deed the vendor signed offline: upload the signed copy and add a note. The deed text itself is only in the vendor panel."
+        accepted
+          ? vendorAccepted
+            ? "The vendor accepted the deed in the vendor panel."
+            : "The deed was recorded offline by an admin."
+          : "Review and accept to continue. Accepting for the vendor needs the copy they signed."
       }
-      error={error}
       footer={
         <StepFooter
           onBack={onBack}
           primary={
-            vendorAccepted ? null : (
-              <PrimaryButton busy={busy === "save"} disabled={!ready} onClick={save}>
-                {busy !== "save" && (accepted ? <Upload size={15} /> : <Check size={15} />)}
-                {busy === "save" ? "Saving…" : accepted ? "Replace proof" : "Record deed & continue"}
-              </PrimaryButton>
-            )
+            <PrimaryButton disabled={accepted || !agreed} onClick={openDialog}>
+              {accepted ? <Lock size={15} /> : <Check size={15} />}
+              Accept &amp; continue
+            </PrimaryButton>
           }
         />
       }
     >
-      {accepted && <DeedRecord deed={deed} />}
-      {vendorAccepted ? (
-        <Note tone="muted">
-          <Lock size={13} className="mr-1 inline" />
-          The vendor's own acceptance is the record of truth — no offline deed is needed.
-        </Note>
-      ) : (
-        <Section
-          title={accepted ? "Replace the offline record" : "Offline acceptance"}
-          description="Both the signed copy and a note are required."
-          badge={<StatusBadge tone={ready ? "ok" : "muted"}>{ready ? "Ready to save" : "2 things needed"}</StatusBadge>}
-        >
-          <div className="flex flex-col gap-1.5">
-            <span className="text-[13.5px] font-semibold text-neutral-800 dark:text-neutral-200">Signed deed copy</span>
-            <FileDrop file={file} onPick={setFile} accept={DOCUMENT_RULES.accept} label="Choose the signed copy" hint="PDF or a clear photo of the signed deed · max 5 MB" />
-            {fileError && <span className="text-[12.5px] font-medium text-red-600 dark:text-red-400">{fileError}</span>}
+      {dialogOpen && <DeedAcceptDialog busy={busy === "accept"} error={error} onCancel={closeDialog} onSubmit={accept} />}
+      {/* The deed as the vendor sees it; once accepted, its record on the right (stacked on small screens). */}
+      {accepted ? (
+        <div className="grid gap-5 lg:grid-cols-2">
+          {deedBlock}
+          <div className="flex flex-col gap-3">
+            <DeedRecord deed={deed} vendorAccepted={vendorAccepted} />
+            {deed?.requiresDeedConfirmation && <Note tone="info">Waiting for the vendor to confirm this offline deed on their next login.</Note>}
           </div>
-          <Field
-            label="Note"
-            hint={`Required · ${DEED_NOTE.min}–${DEED_NOTE.max} characters — e.g. who signed, where the original is kept`}
-            error={note && !noteOk ? `${DEED_NOTE.min}–${DEED_NOTE.max} characters` : ""}
-          >
-            <textarea
-              className={`${inputCls} h-24 py-2`}
-              value={note}
-              maxLength={DEED_NOTE.max}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="e.g. Signed by owner at office visit, original filed"
-            />
-          </Field>
-        </Section>
+        </div>
+      ) : (
+        deedBlock
       )}
-      {deed?.requiresDeedConfirmation && <Note tone="info">Waiting for the vendor to confirm this offline deed on their next login.</Note>}
     </ScreenShell>
   );
 }

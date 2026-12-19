@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import {
@@ -38,6 +38,7 @@ import {
   X,
   Pencil,
   Lock,
+  ListChecks,
 } from "lucide-react";
 import {
   PieChart,
@@ -52,7 +53,7 @@ import {
 import Table from "../../components/common/Table";
 import { useBrands } from "./BrandContext";
 import { ToggleActiveConfirmModal, UsageBar } from "./BrandShared";
-import { compactCount, brandCardFacts } from "./brandCardUtils";
+import { compactCount, brandCardFacts, ONBOARDING_FLAG_LABELS } from "./brandCardUtils";
 import { useBrandStageList } from "./queries/brandQueries";
 import { getAllBrands } from "./services/BrandApi";
 import { mapBrandListItem } from "./brandMapper";
@@ -439,13 +440,44 @@ function BrandCard({ brand, onOpen, onEdit, onToggleActive, onToggleHidden, onSe
   const [showComingSoonModal, setShowComingSoonModal] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [copied, setCopied] = useState(false);
-  // Plan-usage meters start collapsed to keep the card compact.
+  // Onboarding checklist and plan-usage meters start collapsed to keep the
+  // card compact; opening one closes the other.
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
+  const toggleOnboarding = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setOnboardingOpen((o) => !o);
+    setUsageOpen(false);
+  };
   const toggleUsage = (e) => {
     e.preventDefault();
     e.stopPropagation();
     setUsageOpen((o) => !o);
+    setOnboardingOpen(false);
   };
+  const closePanels = (e) => {
+    e?.preventDefault();
+    e?.stopPropagation();
+    setOnboardingOpen(false);
+    setUsageOpen(false);
+  };
+  // The open panel floats over the card — a click outside the tiles or Esc closes it.
+  const tilesRef = useRef(null);
+  const panelOpen = onboardingOpen || usageOpen;
+  useEffect(() => {
+    if (!panelOpen) return undefined;
+    const onDown = (e) => {
+      if (!tilesRef.current?.contains(e.target)) closePanels();
+    };
+    const onKey = (e) => e.key === "Escape" && closePanels();
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [panelOpen]);
   const statusLabel = brand.status === "Pending" || brand.status === "Rejected" ? brand.status : getBrandStatusLabel(brand);
   const cover = brand.coverImage || brand.ambiencePhotos?.[0];
   const usage = brand.usage;
@@ -454,6 +486,8 @@ function BrandCard({ brand, onOpen, onEdit, onToggleActive, onToggleHidden, onSe
     outletCount,
     hasPlan,
     flags,
+    onboardingDone,
+    onboardingMissing,
     isRegistered,
     registrationLabel,
     entityTypeLabel,
@@ -472,7 +506,12 @@ function BrandCard({ brand, onOpen, onEdit, onToggleActive, onToggleHidden, onSe
   };
 
   return (
-    <div className="group relative flex flex-col rounded-[22px] border border-neutral-200/80 bg-white p-2.5 text-left shadow-[0_2px_10px_rgba(15,23,42,0.04)] transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_12px_32px_rgba(15,23,42,0.10)] dark:border-neutral-800 dark:bg-neutral-900 dark:hover:shadow-black/30">
+    <div
+      className={`group relative flex flex-col rounded-[22px] border border-neutral-200/80 bg-white p-2.5 text-left shadow-[0_2px_10px_rgba(15,23,42,0.04)] transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_12px_32px_rgba(15,23,42,0.10)] dark:border-neutral-800 dark:bg-neutral-900 dark:hover:shadow-black/30 ${
+        // An open panel can reach past the card's bottom — keep it above the next card.
+        panelOpen ? "z-40" : ""
+      }`}
+    >
       {/* Keep the existing compact three-dot control; place brand actions in
           its menu instead of taking up space above the cover. */}
       <div className="absolute right-5 top-5 z-20">
@@ -771,11 +810,102 @@ function BrandCard({ brand, onOpen, onEdit, onToggleActive, onToggleHidden, onSe
             <BrandStat icon={Store}>{outletCount} {outletCount === 1 ? "outlet" : "outlets"}</BrandStat>
           </div>
 
-          {/* Plan usage — the tile toggles its panel, which opens underneath.
-              A span with role="button" (not <button>) because the whole card
-              is already a button; the toggle stopPropagation so the brand
-              doesn't open. */}
-          <div className="mt-3.5">
+          {/* Onboarding + Plan usage — side by side in one row. Each tile
+              toggles its panel, which floats over the card just below the
+              tiles (the card never grows); opening one closes the other, a
+              click outside or Esc closes it. Spans with role="button" (not
+              <button>) because the whole card is already a button; the
+              toggles stopPropagation so the brand doesn't open. */}
+          <div ref={tilesRef} className="relative mt-3.5">
+          {(onboardingOpen || (usage && usageOpen)) && (
+            <span
+              role="dialog"
+              aria-label={onboardingOpen ? "Onboarding checklist" : "Plan usage"}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              className="absolute inset-x-0 top-full z-30 mt-1.5 block cursor-default rounded-xl bg-white p-3 text-left shadow-[0_12px_32px_rgba(15,23,42,0.18)] ring-1 ring-neutral-200 dark:bg-neutral-900 dark:shadow-black/40 dark:ring-neutral-700"
+            >
+              <span className="mb-2 flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+                  {onboardingOpen ? (
+                    <>
+                      <ListChecks size={11} /> Onboarding · {onboardingDone} of {onboardingDone + onboardingMissing}
+                    </>
+                  ) : (
+                    <>
+                      <Crown size={11} className="text-amber-500" /> Plan usage{hasPlan ? ` · ${brand.subscriptionPlan}` : ""}
+                    </>
+                  )}
+                </span>
+                <span
+                  role="button"
+                  tabIndex={0}
+                  aria-label="Close"
+                  onClick={closePanels}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") closePanels(e);
+                  }}
+                  className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
+                >
+                  <X size={13} />
+                </span>
+              </span>
+              {onboardingOpen ? (
+                <span className="grid grid-cols-2 gap-x-3 gap-y-1.5">
+                  {ONBOARDING_FLAG_LABELS.map(([k, label]) => (
+                    <span
+                      key={k}
+                      className={`flex min-w-0 items-center gap-1 text-[11px] ${
+                        flags[k] ? "text-neutral-700 dark:text-neutral-300" : "text-red-500 dark:text-red-400"
+                      }`}
+                    >
+                      {flags[k] ? <Check size={11} className="shrink-0 text-emerald-500" /> : <X size={11} className="shrink-0 text-red-500" />}
+                      <span className="truncate">{label}</span>
+                    </span>
+                  ))}
+                </span>
+              ) : (
+                <span className="grid grid-cols-2 gap-x-4 gap-y-2">
+                  <UsageBar label="Sub-brands" item={usage.subBrands} />
+                  <UsageBar label="Franchises" item={usage.franchises} />
+                  <UsageBar label="Vouchers" item={usage.vouchers} />
+                  <UsageBar label="Showcase" item={usage.showcase} />
+                </span>
+              )}
+            </span>
+          )}
+          <div className="grid grid-cols-2 gap-1.5">
+            <span
+              role="button"
+              tabIndex={0}
+              aria-expanded={onboardingOpen}
+              onClick={toggleOnboarding}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") toggleOnboarding(e);
+              }}
+              className={`flex min-w-0 cursor-pointer flex-col gap-1 rounded-xl p-2.5 transition-colors ${
+                onboardingOpen ? "bg-emerald-400/10 ring-1 ring-emerald-400/30" : "bg-neutral-50 hover:bg-neutral-100 dark:bg-neutral-800/50 dark:hover:bg-neutral-800"
+              }`}
+            >
+              <span className="flex items-center justify-between gap-1">
+                <span className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+                  <ListChecks size={11} /> Onboarding
+                </span>
+                <ChevronDown
+                  size={14}
+                  className={`shrink-0 text-neutral-500 transition-transform duration-200 ${onboardingOpen ? "rotate-180" : ""}`}
+                />
+              </span>
+              <span className="flex items-center whitespace-nowrap text-[11.5px] font-semibold">
+                <span className="text-emerald-600 dark:text-emerald-400">{onboardingDone} done</span>
+                <span className={onboardingMissing ? "text-red-500 dark:text-red-400" : "text-neutral-400"}>
+                  &nbsp;· {onboardingMissing} missing
+                </span>
+              </span>
+            </span>
+
             {usage ? (
               <span
                 role="button"
@@ -808,15 +938,7 @@ function BrandCard({ brand, onOpen, onEdit, onToggleActive, onToggleHidden, onSe
               </span>
             )}
           </div>
-
-          {usage && usageOpen && (
-            <div className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-2 rounded-xl bg-neutral-50 p-3 dark:bg-neutral-800/50">
-              <UsageBar label="Sub-brands" item={usage.subBrands} />
-              <UsageBar label="Franchises" item={usage.franchises} />
-              <UsageBar label="Vouchers" item={usage.vouchers} />
-              <UsageBar label="Showcase" item={usage.showcase} />
-            </div>
-          )}
+          </div>
 
           {/* Business + KYC — one line, text never truncated (wraps only if
               the card is very narrow). Registration status
@@ -1725,9 +1847,10 @@ export default function Brand({ scope = "live" }) {
               <EmptyState {...brandEmpty} />
             </div>
           ) : (
-            // items-start: each card keeps its own height, so expanding Plan
-            // usage on one card doesn't stretch its neighbours.
-            <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            // Cards in a row share one height (grid stretch). The Onboarding /
+            // Plan usage panels float over the card, so opening one never
+            // changes it.
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {rows.map((brand) => (
                 <BrandCard
                   key={brand.id}

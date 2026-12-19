@@ -1,11 +1,11 @@
-import { useState } from "react";
-import { ImagePlus, Plus } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { ImagePlus, Plus, Mail, Phone, CheckCircle2 } from "lucide-react";
 import { ScreenShell, StepFooter, PrimaryButton, SecondaryButton, Field, Note, Section, StatusBadge, tileCls, inputCls } from "../ui";
 import { useStepAction } from "../useStepAction";
 import { useOnboardingFeatures } from "../queries/onboardingQueries";
 import { updateBrandBasics, continueOnboarding, skipOnboardingScreen, addBrandFeature } from "../services/onboardingApi";
 import { WHATSAPP_RE, errorText } from "../onboardingFlow";
-import ShowcaseAlbums from "../../brand/ShowcaseAlbums";
+import ShowcaseEditor from "./ShowcaseEditor";
 
 const payload = (res) => res?.data ?? res ?? {};
 const listOf = (res) => {
@@ -17,7 +17,9 @@ const listOf = (res) => {
 /* ---- 12 · BRAND_BASIC_DETAILS ------------------------------------- */
 // PUT /brands/update (logo required, cover / description / email / mobile)
 // doesn't move the screen — then continue (422 missing [LOGO] without one).
-function ImagePick({ label, current, file, onPick, required, wide }) {
+// Both boxes are 96px tall; the cover keeps its 16:6 shape (256 × 96) so
+// the preview crops the way the brand page does, without taking the row.
+function ImagePick({ label, current, file, onPick, required, wide, hint }) {
   const preview = file ? URL.createObjectURL(file) : current;
   return (
     <div className="flex flex-col gap-1.5">
@@ -26,8 +28,8 @@ function ImagePick({ label, current, file, onPick, required, wide }) {
         {!required && <span className="text-[11.5px] font-normal text-neutral-400">Optional</span>}
       </span>
       <label
-        className={`group relative flex cursor-pointer items-center justify-center overflow-hidden rounded-xl border border-dashed border-neutral-300 bg-neutral-50 transition hover:border-emerald-600 has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-emerald-600/20 dark:border-neutral-700 dark:bg-neutral-950 ${
-          wide ? "aspect-[16/6] w-full" : "h-24 w-24"
+        className={`group relative flex h-24 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-xl border border-dashed border-neutral-300 bg-neutral-50 transition hover:border-emerald-600 has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-emerald-600/20 dark:border-neutral-700 dark:bg-neutral-950 ${
+          wide ? "w-64 max-w-full" : "w-24"
         }`}
       >
         {preview ? (
@@ -42,6 +44,7 @@ function ImagePick({ label, current, file, onPick, required, wide }) {
         )}
         <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="sr-only" onChange={(e) => onPick(e.target.files?.[0] || null)} />
       </label>
+      {hint && <span className="text-[12px] text-neutral-500 dark:text-neutral-400">{hint}</span>}
     </div>
   );
 }
@@ -49,12 +52,21 @@ function ImagePick({ label, current, file, onPick, required, wide }) {
 // continue needs LOGO, EMAIL and MOBILE (D83; 422 missing[]). Email / mobile
 // are the vendor ACCOUNT's keys: the admin enters them (Q4), they stay
 // unverified until the vendor verifies them, so they're sent only when they
-// changed. "Use the owner's WhatsApp" sends useWhatsappAsMobile instead of a
-// mobile — refused (422 OWNER_NUMBER_NOT_VERIFIED) while the owner has never
-// signed in, which is every admin-created vendor until their first login.
-// The admin's GET /brands/get carries user.isWhatsappVerified, so the option
-// is disabled up front when it's false; the 422 stays as the fallback.
+// changed.
 const EMAIL_RE = /^\S+@\S+\.\S+$/;
+
+/** An input with a leading icon (and an optional text prefix like "+91"). */
+function IconInput({ icon: Icon, prefix, ...props }) {
+  return (
+    <div className="relative">
+      <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center gap-1.5 text-neutral-400 dark:text-neutral-500">
+        <Icon size={15} aria-hidden="true" />
+        {prefix && <span className="text-[13.5px] font-medium text-neutral-500 dark:text-neutral-400">{prefix}</span>}
+      </span>
+      <input {...props} className={`${inputCls} ${prefix ? "pl-[4.25rem]" : "pl-9"}`} />
+    </div>
+  );
+}
 
 export function BrandBasicsScreen({ brandId, brand, eyebrow, onAdvance, onBack, isCurrent = true }) {
   const savedEmail = brand?.email || "";
@@ -65,38 +77,27 @@ export function BrandBasicsScreen({ brandId, brand, eyebrow, onAdvance, onBack, 
   const [description, setDescription] = useState(savedDescription);
   const [email, setEmail] = useState(savedEmail);
   const [mobile, setMobile] = useState(savedMobile);
-  const [useWa, setUseWa] = useState(false);
-  // false = owner never verified their WhatsApp (or the server said so).
-  const [waBlocked, setWaBlocked] = useState(() => brand?.user?.isWhatsappVerified === false);
   const { run, busy, error } = useStepAction(onAdvance);
 
   const hasLogo = Boolean(logo || brand?.logo);
   const emailOk = EMAIL_RE.test(email.trim());
-  const mobileOk = useWa || WHATSAPP_RE.test(mobile);
+  const mobileOk = WHATSAPP_RE.test(mobile);
   const descChanged = description.trim() !== savedDescription;
   const emailChanged = email.trim() !== savedEmail;
-  const mobileChanged = !useWa && mobile !== savedMobile;
-  const changed = Boolean(logo || cover) || descChanged || emailChanged || mobileChanged || useWa;
+  const mobileChanged = mobile !== savedMobile;
+  const changed = Boolean(logo || cover) || descChanged || emailChanged || mobileChanged;
 
   const save = () =>
     run("save", async () => {
       let res = null;
       if (changed) {
-        try {
-          res = await updateBrandBasics(brandId, {
-            logo,
-            coverImage: cover,
-            ...(descChanged ? { description: description.trim() } : {}),
-            ...(emailChanged ? { email: email.trim() } : {}),
-            ...(useWa ? { useWhatsappAsMobile: true } : mobileChanged ? { mobile } : {}),
-          });
-        } catch (err) {
-          if (err?.code === "OWNER_NUMBER_NOT_VERIFIED") {
-            setUseWa(false);
-            setWaBlocked(true);
-          }
-          throw err;
-        }
+        res = await updateBrandBasics(brandId, {
+          logo,
+          coverImage: cover,
+          ...(descChanged ? { description: description.trim() } : {}),
+          ...(emailChanged ? { email: email.trim() } : {}),
+          ...(mobileChanged ? { mobile } : {}),
+        });
       }
       // continue only moves the vendor's screen from BRAND_BASIC_DETAILS.
       return isCurrent ? continueOnboarding(brandId) : res;
@@ -119,36 +120,63 @@ export function BrandBasicsScreen({ brandId, brand, eyebrow, onAdvance, onBack, 
         />
       }
     >
-      <Section
-        number={1}
-        title="Brand page"
-        description="What customers see first."
-        badge={hasLogo ? <StatusBadge tone="ok">Logo added</StatusBadge> : <StatusBadge tone="warn">Logo required</StatusBadge>}
-      >
-        <div className="flex flex-wrap gap-4">
-          <ImagePick label="Logo" required current={brand?.logo} file={logo} onPick={setLogo} />
-          <div className="min-w-[220px] flex-1"><ImagePick label="Cover image" wide current={brand?.coverImage} file={cover} onPick={setCover} /></div>
-        </div>
-        <Field label="About the brand" optional hint={`50+ characters count towards profile strength · ${description.length} characters`}>
-          <textarea className={`${inputCls} h-24 py-2`} value={description} onChange={(e) => setDescription(e.target.value)} />
-        </Field>
-      </Section>
+      {/* Brand page (wider) and contact side by side; stacked on small screens. Both tiles stretch to the same height. */}
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <Section
+          number={1}
+          title="Brand page"
+          description="What customers see first."
+          badge={
+            hasLogo ? (
+              <StatusBadge tone="ok" icon={CheckCircle2}>Logo added</StatusBadge>
+            ) : (
+              <StatusBadge tone="warn">Logo required</StatusBadge>
+            )
+          }
+        >
+          <div className="flex flex-wrap gap-4">
+            <ImagePick label="Logo" required hint="Square" current={brand?.logo} file={logo} onPick={setLogo} />
+            <ImagePick label="Cover image" wide hint="Wide, about 16:6" current={brand?.coverImage} file={cover} onPick={setCover} />
+          </div>
+          <Field label="About the brand" optional hint={`50+ characters count towards profile strength · ${description.length} characters`}>
+            <textarea
+              className={`${inputCls} h-24 py-2`}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="What the brand sells, what makes it special"
+            />
+          </Field>
+        </Section>
 
-      <Section number={2} title="Contact" description="Both stay unverified until the vendor verifies them from their panel.">
-        <div className="grid gap-4 sm:grid-cols-2">
+        <Section
+          number={2}
+          title="Contact"
+          description="Shown on the brand page. Stays unverified until the vendor verifies it."
+          badge={
+            emailOk && mobileOk ? (
+              <StatusBadge tone="ok" icon={CheckCircle2}>Added</StatusBadge>
+            ) : (
+              <StatusBadge tone="warn">Required</StatusBadge>
+            )
+          }
+        >
           <Field label="Business email" error={email && !emailOk ? "Enter a valid email" : ""}>
-            <input className={inputCls} type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <IconInput icon={Mail} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="brand@example.com" />
           </Field>
-          <Field label="Contact number" hint={useWa ? "The owner's verified WhatsApp number is used" : "10 digits"} error={!useWa && mobile && !mobileOk ? "10 digits, starts with 6–9" : ""}>
-            <input className={inputCls} type="tel" maxLength={10} value={useWa ? "" : mobile} disabled={useWa} onChange={(e) => setMobile(e.target.value.replace(/\D/g, ""))} />
+          <Field label="Contact number" hint="10 digits" error={mobile && !mobileOk ? "10 digits, starts with 6–9" : ""}>
+            <IconInput
+              icon={Phone}
+              prefix="+91"
+              type="tel"
+              inputMode="numeric"
+              maxLength={10}
+              value={mobile}
+              onChange={(e) => setMobile(e.target.value.replace(/\D/g, ""))}
+              placeholder="9876543210"
+            />
           </Field>
-        </div>
-        <label className={`flex items-center gap-2 text-[13.5px] text-neutral-700 dark:text-neutral-300 ${waBlocked ? "opacity-60" : ""}`}>
-          <input type="checkbox" checked={useWa} disabled={waBlocked} onChange={(e) => setUseWa(e.target.checked)} className="h-4 w-4 accent-emerald-700" />
-          Use the owner's WhatsApp number as the contact number
-        </label>
-        {waBlocked && <Note tone="warn">The owner hasn't verified their WhatsApp yet (they never signed in). Enter a contact number instead.</Note>}
-      </Section>
+        </Section>
+      </div>
     </ScreenShell>
   );
 }
@@ -163,6 +191,8 @@ export function ProfessionalScreen({ brandId, eyebrow, onAdvance, onBack, isCurr
   const [title, setTitle] = useState("");
   const [desc, setDesc] = useState("");
   const [icon, setIcon] = useState(null);
+  const iconPreview = useMemo(() => (icon ? URL.createObjectURL(icon) : null), [icon]);
+  useEffect(() => () => iconPreview && URL.revokeObjectURL(iconPreview), [iconPreview]);
   const [adding, setAdding] = useState(false);
   const [featureError, setFeatureError] = useState("");
   const { run, busy, error } = useStepAction(onAdvance);
@@ -200,10 +230,10 @@ export function ProfessionalScreen({ brandId, eyebrow, onAdvance, onBack, isCurr
         />
       }
     >
-      <Note tone="info">Tip: at least 1 showcase collection and 2 features make the page look complete and add 10 points to the profile strength.</Note>
+      <Note tone="info">Tip: at least 1 showcase album and 2 features make the page look complete and add 10 points to the profile strength.</Note>
 
-      <Section number={1} title="Showcase collections" description="Photo and video albums on the brand page.">
-        <ShowcaseAlbums brand={{ id: brandId }} />
+      <Section number={1} title="Showcase albums" description="Photos and videos of the place. The plan decides how many albums the brand can have.">
+        <ShowcaseEditor brandId={brandId} />
       </Section>
 
       <Section
@@ -235,8 +265,17 @@ export function ProfessionalScreen({ brandId, eyebrow, onAdvance, onBack, isCurr
           <Field label="Feature title"><input className={inputCls} value={title} maxLength={150} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Free Wi-Fi" /></Field>
           <Field label="Description" optional><input className={inputCls} value={desc} maxLength={500} onChange={(e) => setDesc(e.target.value)} placeholder="e.g. Fast Wi-Fi for work and study" /></Field>
           <Field label="Icon" optional>
-            <span className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg border border-neutral-300 bg-white px-3 text-[13px] text-neutral-700 hover:border-neutral-400 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300">
-              <ImagePlus size={14} /> <span className="max-w-28 truncate">{icon ? icon.name : "Choose"}</span>
+            {/* The picked image itself, in a small square (Change to pick another). */}
+            <span
+              title={icon ? icon.name : undefined}
+              className={`inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg border bg-white pl-1 pr-3 text-[13px] text-neutral-700 transition hover:border-neutral-400 dark:bg-neutral-900 dark:text-neutral-300 ${
+                icon ? "border-emerald-500/60 dark:border-emerald-500/40" : "border-neutral-300 dark:border-neutral-700"
+              }`}
+            >
+              <span className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-md bg-neutral-100 text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400">
+                {iconPreview ? <img src={iconPreview} alt="Selected icon" className="h-full w-full object-cover" /> : <ImagePlus size={15} />}
+              </span>
+              {icon ? "Change" : "Choose"}
               <input type="file" accept="image/*" className="sr-only" onChange={(e) => setIcon(e.target.files?.[0] || null)} />
             </span>
           </Field>

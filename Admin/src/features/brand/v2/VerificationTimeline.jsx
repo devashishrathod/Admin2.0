@@ -202,6 +202,8 @@ function Row({ row, isLast }) {
 }
 
 export default function VerificationTimeline({ brandId, systemVerifyId = null }) {
+  // Collapsed by default; the header (event count) stays visible.
+  const [expanded, setExpanded] = useState(false);
   const [page, setPage] = useState(1);
   const [onlyAttempt, setOnlyAttempt] = useState(false);
   const params = { brandId, page, limit: PAGE_SIZE, sortOrder: "DESC" };
@@ -234,9 +236,35 @@ export default function VerificationTimeline({ brandId, systemVerifyId = null })
     </div>
   ) : null;
 
+  const expandToggle = (
+    <button
+      type="button"
+      onClick={() => setExpanded((v) => !v)}
+      aria-expanded={expanded}
+      aria-label={expanded ? "Collapse the timeline" : "Expand the timeline"}
+      title={expanded ? "Collapse" : "Expand"}
+      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
+    >
+      <ChevronDown size={16} className={`transition-transform duration-200 ${expanded ? "rotate-180" : ""}`} />
+    </button>
+  );
+
   return (
-    <V2Card icon={History} tint="violet" title="Timeline" subtitle={total ? `${total} event${total === 1 ? "" : "s"} · newest first` : "Review history"} action={scopeToggle}>
-      {query.isLoading ? (
+    <V2Card
+      icon={History}
+      tint="violet"
+      title="Timeline"
+      subtitle={total ? `${total} event${total === 1 ? "" : "s"} · newest first` : "Review history"}
+      action={
+        <div className="flex items-center gap-2">
+          {expanded && scopeToggle}
+          {expandToggle}
+        </div>
+      }
+      // Collapsed: no gap under the header.
+      className={expanded ? "" : "[&>div:first-child]:mb-0"}
+    >
+      {!expanded ? null : query.isLoading ? (
         <Loader variant="inline" label="Loading the timeline…" />
       ) : query.error && !notFound ? (
         <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-red-600 dark:text-red-400">

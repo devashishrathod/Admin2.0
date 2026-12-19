@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import {
   MapPin,
@@ -22,6 +23,9 @@ import {
   Hash,
   CalendarDays,
   ListChecks,
+  Eye,
+  X,
+  ExternalLink,
 } from "lucide-react";
 import { DETAIL_TABS } from "../data/BrandData";
 import {
@@ -63,6 +67,42 @@ const STATUS_ACCENTS = {
   Rejected: "from-red-400/25 via-red-400/0",
   Draft: "from-amber-400/25 via-amber-400/0",
 };
+
+/** The header's cover (or ambience photo) full size. Esc / backdrop / ✕ closes. */
+function CoverViewer({ src, title, onClose }) {
+  useEffect(() => {
+    const onKey = (e) => e.key === "Escape" && onClose();
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return createPortal(
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label={title} className="relative w-full max-w-5xl" onClick={(e) => e.stopPropagation()}>
+        <div className="absolute -top-11 right-0 flex items-center gap-2">
+          <a
+            href={src}
+            target="_blank"
+            rel="noreferrer"
+            className="flex h-8 items-center gap-1.5 rounded-full bg-white/10 px-3 text-[12px] font-medium text-white transition hover:bg-white/20"
+          >
+            <ExternalLink size={13} /> Open original
+          </a>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"
+          >
+            <X size={16} />
+          </button>
+        </div>
+        <img src={src} alt={title} className="max-h-[80vh] w-full rounded-2xl bg-black object-contain" />
+      </div>
+    </div>,
+    document.body
+  );
+}
 
 // Small leading icon per tab, purely visual — matches each tab's content.
 // One cell of the header stat strip; `pct` adds a thin usage bar.
@@ -246,6 +286,7 @@ export default function BrandDetails({
   const [showTopBrandModal, setShowTopBrandModal] = useState(false);
   // "Coming soon" on/off — its own modal (ComingSoonModal).
   const [showComingSoonModal, setShowComingSoonModal] = useState(false);
+  const [showCover, setShowCover] = useState(false);
   const { setComingSoon } = useBrands();
 
   const tabContent = {
@@ -390,15 +431,35 @@ export default function BrandDetails({
             ) : (
               <div className={`h-full w-full bg-gradient-to-br ${accent} to-transparent`} />
             )}
+            {showCover && headerCover && (
+              <CoverViewer
+                src={headerCover}
+                title={brand.coverImage ? `${brand.brandName} — cover image` : `${brand.brandName} — ambience photo`}
+                onClose={() => setShowCover(false)}
+              />
+            )}
             {/* fade the banner into the card */}
             <div className="absolute inset-0 bg-gradient-to-b from-black/15 via-transparent to-white/90 dark:to-neutral-900/90" />
 
-            {!brand.coverImage && (
-              <span className="absolute left-4 top-2.5 flex items-center gap-1 rounded-full bg-black/30 px-2 py-0.5 text-[10px] font-medium text-white/85 backdrop-blur">
-                <ImageIcon size={10} />
-                {headerCover ? "Ambience photo" : "No cover image"}
-              </span>
-            )}
+            <div className="absolute left-4 top-2.5 flex items-center gap-1.5">
+              {headerCover && (
+                <button
+                  type="button"
+                  onClick={() => setShowCover(true)}
+                  title={brand.coverImage ? "View cover image" : "View ambience photo"}
+                  aria-label={brand.coverImage ? "View cover image" : "View ambience photo"}
+                  className="flex h-6 w-6 items-center justify-center rounded-full bg-black/30 text-white/90 backdrop-blur transition hover:bg-black/50 hover:text-white"
+                >
+                  <Eye size={13} />
+                </button>
+              )}
+              {!brand.coverImage && (
+                <span className="flex items-center gap-1 rounded-full bg-black/30 px-2 py-0.5 text-[10px] font-medium text-white/85 backdrop-blur">
+                  <ImageIcon size={10} />
+                  {headerCover ? "Ambience photo" : "No cover image"}
+                </span>
+              )}
+            </div>
 
             {/* Active/Inactive and Hidden — two separate switches (guide §13);
                 both work on dummy brands too (their two actions). */}
@@ -437,7 +498,9 @@ export default function BrandDetails({
           {/* Identity (left) + stats (right) */}
           <div className="flex flex-col gap-3 px-5 pb-4 lg:flex-row lg:items-end lg:justify-between">
             <div className="flex min-w-0 items-end gap-3.5">
-              <div className="-mt-9 shrink-0 rounded-2xl bg-white p-1 shadow-lg ring-1 ring-black/5 dark:bg-neutral-900 dark:ring-white/10">
+              {/* self-start: the logo lines up with the name at the top of the
+                  column, however tall the column grows (fully below the banner). */}
+              <div className="relative z-10 shrink-0 self-start rounded-2xl bg-white p-1 shadow-lg ring-1 ring-black/5 dark:bg-neutral-900 dark:ring-white/10">
                 <BrandAvatar brand={brand} size="lg" />
               </div>
               <div className="min-w-0">
